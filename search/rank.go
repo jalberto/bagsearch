@@ -20,6 +20,10 @@ type Rank struct {
 	Top         int     // how many of the best hits are top hits
 }
 
+// liftUntil is the first place a link no longer lifts a note: the lift reorders
+// the top 10 and never pushes a note out of it or lets one in.
+const liftUntil = 10
+
 var wikilink = regexp.MustCompile(`\[\[([^\]|#]+)`)
 
 func noteID(path string) string { return strings.TrimSuffix(filepath.Base(path), ".md") }
@@ -53,7 +57,7 @@ func (ix *Index) factors(paths []string) (map[string]float64, map[string]string)
 	}
 	if ix.Rank.Lift > 0 {
 		for i, p := range paths {
-			if i < ix.Rank.Top {
+			if i < ix.Rank.Top || i >= liftUntil {
 				continue
 			}
 			for _, t := range paths[:max(0, min(ix.Rank.Top, len(paths)))] {
