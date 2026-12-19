@@ -124,6 +124,14 @@ func (ix *Index) queryKeyword(fq string, limit int, where string, wargs []any) (
 	return hits, rows.Err()
 }
 
+// Empty is true when the index holds no note: a new file, or one that a new
+// layout version emptied. It says nothing of whether the bag has notes.
+func (ix *Index) Empty() (bool, error) {
+	var n int
+	err := ix.db.QueryRow(`SELECT count(*) FROM docs`).Scan(&n)
+	return n == 0, err
+}
+
 // Mode chooses the search.
 type Mode string
 
