@@ -36,5 +36,5 @@ func (ix *Index) Candidates(q string, qv []float32, k int) ([]Cand, error) {
 	return out, nil
 }
 
-// Snippets adds a snippet to the hits that have none.
-func (ix *Index) Snippets(hits []Hit, q string) []Hit { return ix.withSnippets(hits, q) }
+// Snippets adds a snippet, and a section when the hit has none, to the hits.
+func (ix *Index) Snippets(hits []Hit, q string) []Hit { return ix.withLines(ix.withSnippets(hits, q)) }
