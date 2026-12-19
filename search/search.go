@@ -50,15 +50,23 @@ func ftsQuery(q string) string {
 // Keyword returns up to limit notes in which any word of q matches, best first,
 // with a snippet each.
 func (ix *Index) Keyword(q string, limit int) ([]Hit, error) {
+	return ix.keyword(q, limit, "", nil)
+}
+
+// keyword is Keyword with the SQL condition of the filters, if there are any.
+func (ix *Index) keyword(q string, limit int, where string, wargs []any) ([]Hit, error) {
 	fq := ftsQuery(q)
 	if fq == "" {
 		return nil, nil
+	}
+	if where != "" {
+		where = " AND " + where
 	}
 	rows, err := ix.db.Query(`
 		SELECT d.path, d.hash, d.title, bm25(docs_fts, 3.0, 1.0) AS s,
 			snippet(docs_fts, 1, '>>>', '<<<', '…', 16)
 		FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid
-		WHERE docs_fts MATCH ? ORDER BY s LIMIT ?`, fq, limit)
+		WHERE docs_fts MATCH ?`+where+` ORDER BY s LIMIT ?`, append(append([]any{fq}, wargs...), limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("keyword: %w", err)
 	}
@@ -100,21 +108,31 @@ var (
 // Search returns up to limit notes for the query. Semantic and hybrid need a
 // model: with none, hybrid answers from keywords alone and semantic fails.
 func (ix *Index) Search(q string, mode Mode, limit int) ([]Hit, error) {
+	return ix.SearchFiltered(q, mode, limit, nil)
+}
+
+// SearchFiltered is Search over the notes that pass every filter. The filters
+// run in SQL before the vector scan, so they make it smaller.
+func (ix *Index) SearchFiltered(q string, mode Mode, limit int, fs []Filter) ([]Hit, error) {
+	where, wargs, err := ix.where(fs)
+	if err != nil {
+		return nil, err
+	}
 	switch mode {
 	case ModeKeyword:
-		return ix.Keyword(q, limit)
+		return ix.keyword(q, limit, where, wargs)
 	case ModeSemantic:
-		hits, err := ix.semantic(q, limit)
+		hits, err := ix.semantic(q, limit, where, wargs)
 		return ix.withSnippets(hits, q), err
 	case ModeHybrid:
-		kw, err := ix.Keyword(q, LegSize)
+		kw, err := ix.keyword(q, LegSize, where, wargs)
 		if err != nil {
 			return nil, err
 		}
 		if ix.Cfg == nil {
 			return cut(kw, limit), nil
 		}
-		vec, err := ix.semantic(q, LegSize)
+		vec, err := ix.semantic(q, LegSize, where, wargs)
 		if err != nil {
 			return nil, err
 		}
@@ -123,7 +141,7 @@ func (ix *Index) Search(q string, mode Mode, limit int) ([]Hit, error) {
 	return nil, fmt.Errorf("unknown mode %q", mode)
 }
 
-func (ix *Index) semantic(q string, limit int) ([]Hit, error) {
+func (ix *Index) semantic(q string, limit int, where string, wargs []any) ([]Hit, error) {
 	if ix.Cfg == nil {
 		return nil, fmt.Errorf("semantic search needs a model")
 	}
@@ -135,7 +153,17 @@ func (ix *Index) semantic(q string, limit int) ([]Hit, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := ix.db.Query(`SELECT c.doc_id, d.path, d.hash, d.title, c.vec FROM chunks c JOIN docs d ON d.id = c.doc_id`)
+	hits, err := ix.scan(qv, where, wargs)
+	return cut(hits, limit), err
+}
+
+// scan scores every note that passes the filter by the cosine of its best chunk
+// with the query vector, best first.
+func (ix *Index) scan(qv []float32, where string, wargs []any) ([]Hit, error) {
+	if where != "" {
+		where = " WHERE " + where
+	}
+	rows, err := ix.db.Query(`SELECT c.doc_id, d.path, d.hash, d.title, c.vec FROM chunks c JOIN docs d ON d.id = c.doc_id`+where, wargs...)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +191,7 @@ func (ix *Index) semantic(q string, limit int) ([]Hit, error) {
 		hits = append(hits, *h)
 	}
 	sortHits(hits)
-	return cut(hits, limit), rows.Err()
+	return hits, rows.Err()
 }
 
 // withSnippets adds a snippet to the hits that have none, and only to those
