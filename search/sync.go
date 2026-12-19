@@ -92,7 +92,8 @@ func (ix *Index) syncText(st *SyncStats) error {
 			}
 			return nil
 		}
-		if strings.HasSuffix(d.Name(), ".md") {
+		// A link to a file outside the bag would put that file in the index and its hits.
+		if strings.HasSuffix(d.Name(), ".md") && d.Type().IsRegular() {
 			rel, _ := filepath.Rel(ix.Root, path)
 			paths = append(paths, rel)
 		}
