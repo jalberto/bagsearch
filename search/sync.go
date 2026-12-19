@@ -1,6 +1,7 @@
 package search
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -12,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // SyncStats says what a sync changed.
@@ -93,7 +95,8 @@ func (ix *Index) syncText(st *SyncStats) error {
 			return nil
 		}
 		// A link to a file outside the bag would put that file in the index and its hits.
-		if strings.HasSuffix(d.Name(), ".md") && d.Type().IsRegular() {
+		// ._name.md is a macOS resource fork: binary, never a note.
+		if strings.HasSuffix(d.Name(), ".md") && !strings.HasPrefix(d.Name(), "._") && d.Type().IsRegular() {
 			rel, _ := filepath.Rel(ix.Root, path)
 			paths = append(paths, rel)
 		}
@@ -118,6 +121,9 @@ func (ix *Index) syncText(st *SyncStats) error {
 				data, err := os.ReadFile(filepath.Join(ix.Root, rel))
 				if err != nil {
 					errOnce.Do(func() { readErr = err })
+					continue
+				}
+				if !isText(data) { // the tokenizer takes a C string, and one such file aborted the whole sync
 					continue
 				}
 				sum := sha256.Sum256(data)
@@ -412,3 +418,7 @@ func (ix *Index) writeVectors(done <-chan piece) (int, error) {
 	}
 	return total, nil
 }
+
+// isText is true for UTF-8 with no NUL byte. A note is text; a file that is not
+// is left out of the index.
+func isText(b []byte) bool { return utf8.Valid(b) && bytes.IndexByte(b, 0) < 0 }
