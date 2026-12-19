@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS chunks (
 // Open opens or creates the index at dbPath for the notes under root. Set
 // Cfg before Sync or Search to use a model.
 func Open(dbPath, root string) (*Index, error) {
-	db, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate")
+	db, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(120000)&_txlock=immediate")
 	if err != nil {
 		return nil, err
 	}
