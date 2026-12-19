@@ -153,6 +153,13 @@ func (ix *Index) semantic(q string, limit int, where string, wargs []any) ([]Hit
 	if err != nil {
 		return nil, err
 	}
+	hits, err := ix.scan(qv, where, wargs)
+	return cut(hits, limit), err
+}
+
+// scan scores every note that passes the filter by the cosine of its best chunk
+// with the query vector, best first.
+func (ix *Index) scan(qv []float32, where string, wargs []any) ([]Hit, error) {
 	if where != "" {
 		where = " WHERE " + where
 	}
@@ -184,7 +191,7 @@ func (ix *Index) semantic(q string, limit int, where string, wargs []any) ([]Hit
 		hits = append(hits, *h)
 	}
 	sortHits(hits)
-	return cut(hits, limit), rows.Err()
+	return hits, rows.Err()
 }
 
 // withSnippets adds a snippet to the hits that have none, and only to those
