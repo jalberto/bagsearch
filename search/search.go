@@ -135,6 +135,13 @@ func (ix *Index) semantic(q string, limit int) ([]Hit, error) {
 	if err != nil {
 		return nil, err
 	}
+	hits, err := ix.scan(qv)
+	return cut(hits, limit), err
+}
+
+// scan scores every note by the cosine of its best chunk with the query vector,
+// best first.
+func (ix *Index) scan(qv []float32) ([]Hit, error) {
 	rows, err := ix.db.Query(`SELECT c.doc_id, d.path, d.hash, d.title, c.vec FROM chunks c JOIN docs d ON d.id = c.doc_id`)
 	if err != nil {
 		return nil, err
@@ -163,7 +170,7 @@ func (ix *Index) semantic(q string, limit int) ([]Hit, error) {
 		hits = append(hits, *h)
 	}
 	sortHits(hits)
-	return cut(hits, limit), rows.Err()
+	return hits, rows.Err()
 }
 
 // withSnippets adds a snippet to the hits that have none, and only to those
