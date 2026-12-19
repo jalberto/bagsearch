@@ -125,3 +125,48 @@ func TestSyncSkipsFilesThatAreNotText(t *testing.T) {
 		t.Errorf("documents: %+v", n)
 	}
 }
+
+// A docid, a file id and a path find their note first, even when another note
+// repeats the same words in its text.
+func TestKeywordFindsANoteByDocidFileIdAndPath(t *testing.T) {
+	root, db := t.TempDir(), filepath.Join(t.TempDir(), "x.sqlite")
+	write(t, root, "tasks/runs-only-while-it-searches.md", "---\ntitle: The index\n---\nIt loads late.\n")
+	write(t, root, "decisions/removal.md", "---\ntitle: Removal\n---\nWe decided that runs only while it searches, runs only while it searches.\n")
+	ix := open(t, root, db)
+	if _, err := ix.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	first := func(q string) Hit {
+		t.Helper()
+		hits, err := ix.Keyword(q, 5)
+		if err != nil || len(hits) == 0 {
+			t.Fatalf("%q: %+v %v", q, hits, err)
+		}
+		return hits[0]
+	}
+	want := "tasks/runs-only-while-it-searches.md"
+	docid := first("runs-only-while-it-searches").DocID
+	for _, q := range []string{"runs-only-while-it-searches", "#" + docid, docid, want, "tasks/runs-only-while-it-searches"} {
+		if got := first(q).Path; got != want {
+			t.Errorf("%q: %s, want %s", q, got, want)
+		}
+	}
+}
+
+// An index of the version before ids still opens: Open rebuilds its keyword table.
+func TestOpenUpgradesAnIndexWithTheOldKeywordTable(t *testing.T) {
+	root, db := t.TempDir(), filepath.Join(t.TempDir(), "x.sqlite")
+	write(t, root, "notes/a.md", "# A\n\nquagga\n")
+	ix := open(t, root, db)
+	if _, err := ix.db.Exec(`DROP TABLE docs_fts; CREATE VIRTUAL TABLE docs_fts USING fts5(title, body); UPDATE meta SET value='4' WHERE key='version'`); err != nil {
+		t.Fatal(err)
+	}
+	ix.Close()
+	ix = open(t, root, db)
+	if _, err := ix.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if hits, err := ix.Keyword("quagga", 3); err != nil || len(hits) != 1 {
+		t.Errorf("%+v %v", hits, err)
+	}
+}
