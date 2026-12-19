@@ -4,8 +4,9 @@ package search
 // the merge uses. Hit.Score is the bag's own fused score.
 type Cand struct {
 	Hit
-	Cos float64 // cosine of the note's best chunk with the query
-	KW  float64 // BM25 in the bag's keyword list, 0 when the note is not in it
+	Cos   float64 // cosine of the note's best chunk with the query
+	KW    float64 // BM25 in the bag's keyword list, 0 when the note is not in it
+	Boost float64 // factor of the merge score from the bag's rank, 0 for none
 }
 
 // Candidates returns the bag's top k notes as hybrid Search ranks them, each with
@@ -33,6 +34,7 @@ func (ix *Index) Candidates(q string, qv []float32, k int) ([]Cand, error) {
 	for i, h := range fused {
 		out[i] = Cand{Hit: h, Cos: cos[h.Path], KW: bm[h.Path]}
 	}
+	ix.boost(out)
 	return out, nil
 }
 

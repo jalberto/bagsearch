@@ -29,6 +29,8 @@ type Index struct {
 	// A key not named compares as text. The caller reads it from the bag's schemas.
 	FieldTypes map[string]string
 
+	Rank *Rank // nil: hybrid and semantic hits keep the order their scores give
+
 	embOnce sync.Once
 	emb     *Embedder
 	embErr  error

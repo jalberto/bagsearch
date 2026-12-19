@@ -131,8 +131,8 @@ func (ix *Index) SearchFiltered(q string, mode Mode, limit int, fs []Filter) ([]
 		hits, err := ix.keyword(q, limit, where, wargs)
 		return ix.withLines(hits), err
 	case ModeSemantic:
-		hits, err := ix.semantic(q, limit, where, wargs)
-		return ix.withSnippets(hits, q), err
+		hits, err := ix.semantic(q, max(limit, LegSize), where, wargs)
+		return ix.withSnippets(cut(ix.adjust(hits), limit), q), err
 	case ModeHybrid:
 		kw, err := ix.keyword(q, LegSize, where, wargs)
 		if err != nil {
@@ -145,7 +145,7 @@ func (ix *Index) SearchFiltered(q string, mode Mode, limit int, fs []Filter) ([]
 		if err != nil {
 			return nil, err
 		}
-		return ix.withLines(ix.withSnippets(cut(fuse([][]Hit{vec, kw}, []float64{1, KeywordWeight}), limit), q)), nil
+		return ix.withLines(ix.withSnippets(cut(ix.adjust(fuse([][]Hit{vec, kw}, []float64{1, KeywordWeight})), limit), q)), nil
 	}
 	return nil, fmt.Errorf("unknown mode %q", mode)
 }
