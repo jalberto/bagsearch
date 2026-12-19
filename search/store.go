@@ -101,3 +101,13 @@ func dot(b []byte, q []float32) float32 {
 	}
 	return s
 }
+
+// Stats says how many notes and chunks the index holds, and how many notes wait
+// for their vectors.
+type Stats struct{ Documents, Chunks, Pending int }
+
+func (ix *Index) Stats() (s Stats, err error) {
+	err = ix.db.QueryRow(`SELECT (SELECT COUNT(*) FROM docs), (SELECT COUNT(*) FROM chunks),
+		(SELECT COUNT(*) FROM docs WHERE embedded=0)`).Scan(&s.Documents, &s.Chunks, &s.Pending)
+	return s, err
+}

@@ -8,7 +8,7 @@ import (
 )
 
 // Hit is one note found by a search. DocID is the first 6 hex characters of
-// the SHA-256 of the file, the id PicoQMD gives, so read_files opens either.
+// the SHA-256 of the file, the id read_files opens besides the path.
 type Hit struct {
 	Path    string  `json:"path"`
 	DocID   string  `json:"docid"`
@@ -91,7 +91,7 @@ const rrfK = 60
 // KeywordWeight is the keyword list's share in the fusion, against 1 for
 // the vector list. LegSize is how many notes each list brings to it. On the
 // 118 tuning questions no other weight or size found more than 2 more notes,
-// so they stay as PicoQMD's research has them.
+// so they stay at 1 and 20.
 var (
 	KeywordWeight = 1.0
 	LegSize       = 20

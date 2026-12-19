@@ -146,7 +146,7 @@ func NewEmbedder(cfg Config, dev Device) (*Embedder, error) {
 	}
 	e := &Embedder{model: model, vocab: llama.ModelGetVocab(model), dim: int(llama.ModelNEmbd(model)),
 		Device: dev, QueryPrefix: cfg.QueryPrefix, DocPrefix: cfg.DocPrefix}
-	// A longer input crashes BERT-style models, as it does inside PicoQMD.
+	// A longer input crashes BERT-style models, in llama.cpp.
 	e.nCtxTrain = int(llama.ModelNCtxTrain(model))
 	if e.nCtxTrain <= 0 || e.nCtxTrain > 2048 {
 		e.nCtxTrain = 2048
