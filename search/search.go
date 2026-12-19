@@ -3,6 +3,7 @@ package search
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -74,4 +75,147 @@ func (ix *Index) Keyword(q string, limit int) ([]Hit, error) {
 		hits = append(hits, h)
 	}
 	return hits, rows.Err()
+}
+
+// Mode chooses the search.
+type Mode string
+
+const (
+	ModeKeyword  Mode = "keyword"
+	ModeSemantic Mode = "semantic"
+	ModeHybrid   Mode = "hybrid"
+)
+
+const rrfK = 60
+
+// KeywordWeight is the keyword list's share in the fusion, against 1 for
+// the vector list. LegSize is how many notes each list brings to it. On the
+// 118 tuning questions no other weight or size found more than 2 more notes,
+// so they stay as PicoQMD's research has them.
+var (
+	KeywordWeight = 1.0
+	LegSize       = 20
+)
+
+// Search returns up to limit notes for the query. Semantic and hybrid need a
+// model: with none, hybrid answers from keywords alone and semantic fails.
+func (ix *Index) Search(q string, mode Mode, limit int) ([]Hit, error) {
+	switch mode {
+	case ModeKeyword:
+		return ix.Keyword(q, limit)
+	case ModeSemantic:
+		hits, err := ix.semantic(q, limit)
+		return ix.withSnippets(hits, q), err
+	case ModeHybrid:
+		kw, err := ix.Keyword(q, LegSize)
+		if err != nil {
+			return nil, err
+		}
+		if ix.Cfg == nil {
+			return cut(kw, limit), nil
+		}
+		vec, err := ix.semantic(q, LegSize)
+		if err != nil {
+			return nil, err
+		}
+		return ix.withSnippets(cut(fuse([][]Hit{vec, kw}, []float64{1, KeywordWeight}), limit), q), nil
+	}
+	return nil, fmt.Errorf("unknown mode %q", mode)
+}
+
+func (ix *Index) semantic(q string, limit int) ([]Hit, error) {
+	if ix.Cfg == nil {
+		return nil, fmt.Errorf("semantic search needs a model")
+	}
+	emb, err := ix.embedder(1)
+	if err != nil {
+		return nil, err
+	}
+	qv, err := emb.EmbedQuery(q)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := ix.db.Query(`SELECT c.doc_id, d.path, d.hash, d.title, c.vec FROM chunks c JOIN docs d ON d.id = c.doc_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	best := map[int64]*Hit{}
+	for rows.Next() {
+		var id int64
+		var h Hit
+		var hash string
+		var b []byte
+		if err := rows.Scan(&id, &h.Path, &hash, &h.Title, &b); err != nil {
+			return nil, err
+		}
+		if len(b) != 4*len(qv) {
+			continue
+		}
+		s := float64(dot(b, qv))
+		if cur, ok := best[id]; !ok || s > cur.Score {
+			h.Score, h.DocID = s, hash[:6]
+			best[id] = &h
+		}
+	}
+	hits := make([]Hit, 0, len(best))
+	for _, h := range best {
+		hits = append(hits, *h)
+	}
+	sortHits(hits)
+	return cut(hits, limit), rows.Err()
+}
+
+// withSnippets adds a snippet to the hits that have none, and only to those
+// that will be shown.
+func (ix *Index) withSnippets(hits []Hit, q string) []Hit {
+	fq := ftsQuery(q)
+	if fq == "" {
+		return hits
+	}
+	for i := range hits {
+		if hits[i].Snippet == "" {
+			ix.db.QueryRow(`SELECT snippet(docs_fts, 1, '>>>', '<<<', '…', 16) FROM docs_fts
+				JOIN docs d ON d.id = docs_fts.rowid WHERE d.path = ? AND docs_fts MATCH ?`,
+				hits[i].Path, fq).Scan(&hits[i].Snippet)
+		}
+	}
+	return hits
+}
+
+// fuse merges ranked lists by weighted reciprocal rank fusion, per note.
+func fuse(lists [][]Hit, weights []float64) []Hit {
+	score := map[string]float64{}
+	keep := map[string]Hit{}
+	for li, l := range lists {
+		for r, h := range l {
+			score[h.Path] += weights[li] / float64(rrfK+r+1)
+			if _, ok := keep[h.Path]; !ok {
+				keep[h.Path] = h
+			}
+		}
+	}
+	out := make([]Hit, 0, len(keep))
+	for p, h := range keep {
+		h.Score = score[p]
+		out = append(out, h)
+	}
+	sortHits(out)
+	return out
+}
+
+func sortHits(h []Hit) {
+	sort.Slice(h, func(i, j int) bool {
+		if h[i].Score != h[j].Score {
+			return h[i].Score > h[j].Score
+		}
+		return h[i].Path < h[j].Path
+	})
+}
+
+func cut(h []Hit, n int) []Hit {
+	if len(h) > n {
+		return h[:n]
+	}
+	return h
 }

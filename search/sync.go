@@ -1,9 +1,11 @@
 package search
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,7 +16,8 @@ import (
 
 // SyncStats says what a sync changed.
 type SyncStats struct {
-	Files, Changed, Removed int
+	Files, Changed, Removed, Chunks int
+	Device                          Device
 }
 
 type file struct {
@@ -22,21 +25,57 @@ type file struct {
 }
 
 // Sync brings the index up to date with the files: new and changed notes are
-// indexed again, removed ones leave. Goroutines read and hash the files; this
-// one writes, all in one transaction, so a sync that stops leaves the index as
-// it was.
+// indexed and embedded again, removed ones leave. A new model or chunker
+// embeds every note again.
+//
+// It runs as a pipeline. Goroutines read and hash the files; one goroutine
+// owns every write to SQLite, so the database never sees two writers; the
+// model's workers embed batches of chunks packed from many notes at once. A
+// note's vectors are written in one transaction when its last chunk is done:
+// a sync that stops half way leaves no note half embedded.
 func (ix *Index) Sync() (SyncStats, error) {
 	var st SyncStats
+	if ix.Cfg != nil {
+		h, err := fileHash(ix.Cfg.Model)
+		if err != nil {
+			return st, err
+		}
+		fp := h[:16] + "|" + chunkerVersion
+		var old string
+		ix.db.QueryRow(`SELECT value FROM meta WHERE key='vectors'`).Scan(&old)
+		if old != fp {
+			// The new fingerprint goes in with the wipe, so a sync that stops
+			// half way keeps its whole notes and the next one goes on.
+			if _, err := ix.db.Exec(`BEGIN; DELETE FROM chunks; UPDATE docs SET embedded=0;
+				INSERT OR REPLACE INTO meta VALUES ('vectors', ?); COMMIT`, fp); err != nil {
+				return st, err
+			}
+		}
+	}
+	if err := ix.syncText(&st); err != nil {
+		return st, err
+	}
+	if ix.Cfg == nil {
+		return st, nil
+	}
+	n, err := ix.embedPending(&st)
+	st.Chunks = n
+	return st, err
+}
+
+// syncText reads the files in parallel and writes the keyword index in one
+// transaction.
+func (ix *Index) syncText(st *SyncStats) error {
 	known := map[string][2]string{} // path -> id, hash
 	rows, err := ix.db.Query(`SELECT id, path, hash FROM docs`)
 	if err != nil {
-		return st, err
+		return err
 	}
 	for rows.Next() {
 		var id, p, h string
 		if err := rows.Scan(&id, &p, &h); err != nil {
 			rows.Close()
-			return st, err
+			return err
 		}
 		known[p] = [2]string{id, h}
 	}
@@ -60,7 +99,7 @@ func (ix *Index) Sync() (SyncStats, error) {
 		return nil
 	})
 	if err != nil {
-		return st, err
+		return err
 	}
 	st.Files = len(paths)
 
@@ -102,7 +141,7 @@ func (ix *Index) Sync() (SyncStats, error) {
 	if err != nil {
 		for range changed {
 		}
-		return st, err
+		return err
 	}
 	defer tx.Rollback()
 	var writeErr error
@@ -113,10 +152,10 @@ func (ix *Index) Sync() (SyncStats, error) {
 		}
 	}
 	if readErr != nil {
-		return st, readErr
+		return readErr
 	}
 	if writeErr != nil {
-		return st, writeErr
+		return writeErr
 	}
 	seen := make(map[string]bool, len(paths))
 	for _, p := range paths {
@@ -125,14 +164,14 @@ func (ix *Index) Sync() (SyncStats, error) {
 	for p, k := range known {
 		if !seen[p] {
 			st.Removed++
-			for _, q := range []string{`DELETE FROM docs WHERE id=?`, `DELETE FROM docs_fts WHERE rowid=?`} {
+			for _, q := range []string{`DELETE FROM docs WHERE id=?`, `DELETE FROM docs_fts WHERE rowid=?`, `DELETE FROM chunks WHERE doc_id=?`} {
 				if _, err := tx.Exec(q, k[0]); err != nil {
-					return st, err
+					return err
 				}
 			}
 		}
 	}
-	return st, tx.Commit()
+	return tx.Commit()
 }
 
 func putDoc(tx *sql.Tx, f file) error {
@@ -149,13 +188,218 @@ func putDoc(tx *sql.Tx, f file) error {
 	case err != nil:
 		return err
 	default:
-		if _, err := tx.Exec(`DELETE FROM docs_fts WHERE rowid=?`, id); err != nil {
-			return err
+		for _, q := range []string{`DELETE FROM docs_fts WHERE rowid=?`, `DELETE FROM chunks WHERE doc_id=?`} {
+			if _, err := tx.Exec(q, id); err != nil {
+				return err
+			}
 		}
-		if _, err := tx.Exec(`UPDATE docs SET title=?, hash=? WHERE id=?`, n.Title, f.hash, id); err != nil {
+		if _, err := tx.Exec(`UPDATE docs SET title=?, hash=?, embedded=0 WHERE id=?`, n.Title, f.hash, id); err != nil {
 			return err
 		}
 	}
 	_, err = tx.Exec(`INSERT INTO docs_fts(rowid, title, body) VALUES (?,?,?)`, id, n.Title, n.Summary+"\n\n"+n.Body)
 	return err
+}
+
+// A piece is one chunk on its way through the pipeline.
+type piece struct {
+	doc  int64
+	seq  int
+	of   int // chunks in its note
+	text string
+	vec  []float32
+}
+
+// bytesPerChunk turns the pending text into a guess of the chunks to embed,
+// to pick the device before the model, and so its tokenizer, is loaded.
+const bytesPerChunk = 1500
+
+// commitEvery is how many notes the writer puts in one transaction.
+const commitEvery = 64
+
+func (ix *Index) embedPending(st *SyncStats) (int, error) {
+	rows, err := ix.db.Query(`SELECT id, path FROM docs WHERE embedded=0`)
+	if err != nil {
+		return 0, err
+	}
+	type doc struct {
+		id   int64
+		path string
+	}
+	var todo []doc
+	for rows.Next() {
+		var d doc
+		rows.Scan(&d.id, &d.path)
+		todo = append(todo, d)
+	}
+	rows.Close()
+	if len(todo) == 0 {
+		return 0, nil
+	}
+	var bytes int64
+	for _, d := range todo {
+		if fi, err := os.Stat(filepath.Join(ix.Root, d.path)); err == nil {
+			bytes += fi.Size()
+		}
+	}
+	emb, err := ix.embedder(int(bytes/bytesPerChunk) + len(todo))
+	if err != nil {
+		return 0, err
+	}
+	st.Device = emb.Device
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var firstErr error
+	var errOnce sync.Once
+	fail := func(err error) {
+		errOnce.Do(func() { firstErr = err; cancel() })
+	}
+	max := emb.MaxTokens() - countTokens(emb, emb.DocPrefix)
+
+	// Stage 1: chunkers read and split notes; the tokenizer is the slow part.
+	docs := make(chan doc)
+	pieces := make(chan piece, 256)
+	var cw sync.WaitGroup
+	for i := 0; i < runtime.NumCPU()/2+1; i++ {
+		cw.Add(1)
+		go func() {
+			defer cw.Done()
+			for d := range docs {
+				data, err := os.ReadFile(filepath.Join(ix.Root, d.path))
+				if err != nil {
+					fail(err)
+					continue
+				}
+				cs := Chunk(ParseNote(d.path, string(data)), max, emb.CountTokens)
+				for i, c := range cs {
+					select {
+					case pieces <- piece{doc: d.id, seq: i, of: len(cs), text: c}:
+					case <-ctx.Done():
+						return
+					}
+				}
+			}
+		}()
+	}
+	go func() {
+		defer close(docs)
+		for _, d := range todo {
+			select {
+			case docs <- d:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	go func() { cw.Wait(); close(pieces) }()
+
+	// Stage 2: the batcher packs chunks of many notes into jobs, and the
+	// model's workers embed them, each on its own context.
+	jobs := make(chan []piece, emb.Workers)
+	go func() {
+		defer close(jobs)
+		var job []piece
+		for p := range pieces {
+			job = append(job, p)
+			if len(job) == maxSeqs {
+				select {
+				case jobs <- job:
+				case <-ctx.Done():
+					return
+				}
+				job = nil
+			}
+		}
+		if len(job) > 0 {
+			select {
+			case jobs <- job:
+			case <-ctx.Done():
+			}
+		}
+	}()
+	done := make(chan piece, 256)
+	var ew sync.WaitGroup
+	for i := 0; i < emb.Workers; i++ {
+		ew.Add(1)
+		go func() {
+			defer ew.Done()
+			for job := range jobs {
+				texts := make([]string, len(job))
+				for k, p := range job {
+					texts[k] = p.text
+				}
+				vecs, err := emb.EmbedDocs(texts)
+				if err != nil {
+					fail(err)
+					return
+				}
+				for k := range job {
+					job[k].vec = vecs[k]
+					select {
+					case done <- job[k]:
+					case <-ctx.Done():
+						return
+					}
+				}
+			}
+		}()
+	}
+	go func() { ew.Wait(); close(done) }()
+
+	// Stage 3: the one writer. A note is written when all its chunks are in.
+	total, err := ix.writeVectors(done)
+	if err != nil {
+		fail(err)
+	}
+	for range done { // let the workers finish after an error
+	}
+	return total, firstErr
+}
+
+func (ix *Index) writeVectors(done <-chan piece) (int, error) {
+	waiting := map[int64][]piece{}
+	total, notes := 0, 0
+	tx, err := ix.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer func() { tx.Rollback() }()
+	for p := range done {
+		ps := append(waiting[p.doc], p)
+		if len(ps) < p.of {
+			waiting[p.doc] = ps
+			continue
+		}
+		delete(waiting, p.doc)
+		if _, err := tx.Exec(`DELETE FROM chunks WHERE doc_id=?`, p.doc); err != nil {
+			return total, err
+		}
+		for _, q := range ps {
+			if _, err := tx.Exec(`INSERT INTO chunks VALUES (?,?,?)`, q.doc, q.seq, encode(q.vec)); err != nil {
+				return total, err
+			}
+		}
+		if _, err := tx.Exec(`UPDATE docs SET embedded=1 WHERE id=?`, p.doc); err != nil {
+			return total, err
+		}
+		total += len(ps)
+		if notes++; notes%commitEvery == 0 {
+			if err := tx.Commit(); err != nil {
+				return total, err
+			}
+			if tx, err = ix.db.Begin(); err != nil {
+				return total, err
+			}
+		}
+	}
+	// Whole notes are kept even when others stopped half way: those stay
+	// unembedded and the next sync does them again.
+	if err := tx.Commit(); err != nil {
+		return total, err
+	}
+	if len(waiting) > 0 {
+		return total, fmt.Errorf("%d notes left half embedded", len(waiting))
+	}
+	return total, nil
 }
