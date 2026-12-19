@@ -107,3 +107,21 @@ func TestKeywordHitGivesTheLinesOfItsSnippet(t *testing.T) {
 		t.Errorf("summary hit: %+v", hits)
 	}
 }
+
+// A macOS resource-fork file ._note.md is binary, not a note. Embedding its text
+// aborted the whole sync, so it is never indexed.
+func TestSyncSkipsFilesThatAreNotText(t *testing.T) {
+	root, db := t.TempDir(), filepath.Join(t.TempDir(), "x.sqlite")
+	write(t, root, "notes/a.md", "# Tea\n\nHow to brew tea.\n")
+	write(t, root, "notes/._a.md", "\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02\x00\x00\x00\x09")
+	write(t, root, "notes/bad.md", "ok \xff\xfe broken utf-8\n")
+	ix := open(t, root, db)
+
+	st, err := ix.Sync()
+	if err != nil || st.Changed != 1 {
+		t.Fatalf("sync: %+v %v", st, err)
+	}
+	if n, _ := ix.Stats(); n.Documents != 1 {
+		t.Errorf("documents: %+v", n)
+	}
+}
