@@ -5,29 +5,43 @@ package search
 
 import (
 	"database/sql"
+	"encoding/binary"
 	"fmt"
+	"math"
+	"sync"
 
 	_ "modernc.org/sqlite"
 )
 
 // version names the layout of the index. A file with another version is
 // emptied and built again.
-const version = "1"
+const version = "2"
+
+const chunkerVersion = "c2"
 
 // Index is one bag's search index.
 type Index struct {
 	db   *sql.DB
 	Root string
+	Cfg  *Config // nil: keyword search only
+
+	embOnce sync.Once
+	emb     *Embedder
+	embErr  error
 }
 
 const schema = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS docs (
-	id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, title TEXT NOT NULL, hash TEXT NOT NULL);
+	id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, title TEXT NOT NULL, hash TEXT NOT NULL,
+	embedded INTEGER NOT NULL DEFAULT 0);
 CREATE VIRTUAL TABLE IF NOT EXISTS docs_fts USING fts5(title, body, tokenize='porter unicode61');
+CREATE TABLE IF NOT EXISTS chunks (
+	doc_id INTEGER NOT NULL, seq INTEGER NOT NULL, vec BLOB NOT NULL, PRIMARY KEY (doc_id, seq));
 `
 
-// Open opens or creates the index at dbPath for the notes under root.
+// Open opens or creates the index at dbPath for the notes under root. Set
+// Cfg before Sync or Search to use a model.
 func Open(dbPath, root string) (*Index, error) {
 	db, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
 	if err != nil {
@@ -41,7 +55,7 @@ func Open(dbPath, root string) (*Index, error) {
 	var have string
 	db.QueryRow(`SELECT value FROM meta WHERE key='version'`).Scan(&have)
 	if have != version {
-		if _, err := db.Exec(`DELETE FROM docs; DELETE FROM docs_fts; INSERT OR REPLACE INTO meta VALUES ('version', ?)`, version); err != nil {
+		if _, err := db.Exec(`DELETE FROM docs; DELETE FROM docs_fts; DELETE FROM chunks; INSERT OR REPLACE INTO meta VALUES ('version', ?)`, version); err != nil {
 			db.Close()
 			return nil, err
 		}
@@ -49,4 +63,41 @@ func Open(dbPath, root string) (*Index, error) {
 	return &Index{db: db, Root: root}, nil
 }
 
-func (ix *Index) Close() error { return ix.db.Close() }
+// embedder loads the model the first time it is needed, on the device the
+// work calls for: a search is one chunk, a sync all the pending ones.
+func (ix *Index) embedder(work int) (*Embedder, error) {
+	ix.embOnce.Do(func() {
+		ix.emb, ix.embErr = NewEmbedder(*ix.Cfg, ix.Cfg.Choose(work))
+	})
+	return ix.emb, ix.embErr
+}
+
+func (ix *Index) Close() error {
+	if ix.emb != nil {
+		ix.emb.Close()
+	}
+	return ix.db.Close()
+}
+
+func countTokens(e *Embedder, s string) int {
+	if s == "" {
+		return 0
+	}
+	return e.CountTokens(s)
+}
+
+func encode(v []float32) []byte {
+	b := make([]byte, 4*len(v))
+	for i, x := range v {
+		binary.LittleEndian.PutUint32(b[4*i:], math.Float32bits(x))
+	}
+	return b
+}
+
+func dot(b []byte, q []float32) float32 {
+	var s float32
+	for i := range q {
+		s += math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:])) * q[i]
+	}
+	return s
+}
