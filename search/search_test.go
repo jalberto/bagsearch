@@ -83,3 +83,27 @@ func TestRebuildFromTheFilesGivesTheSameHits(t *testing.T) {
 		t.Errorf("before %+v after %+v", before, after)
 	}
 }
+
+func TestKeywordHitGivesTheLinesOfItsSnippet(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "a.md", "---\ntitle: Alpha\nsummary: About a zebra.\n---\n# Alpha\n\nIntro.\n\n## Results\n\nThe quagga crossed the river.\n\nMore.\n")
+	ix := open(t, root, filepath.Join(t.TempDir(), "x.sqlite"))
+	if _, err := ix.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []Mode{ModeKeyword, ModeHybrid} {
+		hits, err := ix.Search("quagga", mode, 5)
+		if err != nil || len(hits) != 1 {
+			t.Fatalf("%s: %+v %v", mode, hits, err)
+		}
+		h := hits[0]
+		if h.From != 11 || h.To != 11 || h.Heading != "Alpha > Results" {
+			t.Errorf("%s: lines %d-%d under %q, want 11-11 under %q", mode, h.From, h.To, h.Heading, "Alpha > Results")
+		}
+	}
+	// A match in the summary is on a line of the frontmatter, under no heading.
+	hits, _ := ix.Search("zebra", ModeKeyword, 5)
+	if len(hits) != 1 || hits[0].From != 3 || hits[0].Heading != "" {
+		t.Errorf("summary hit: %+v", hits)
+	}
+}

@@ -18,14 +18,14 @@ func TestChunkKeepsEveryChunkUnderTheLimit(t *testing.T) {
 		t.Fatalf("want several chunks, got %d", len(chunks))
 	}
 	for i, c := range chunks {
-		if words(c) > 64 {
-			t.Errorf("chunk %d has %d words, over 64", i, words(c))
+		if words(c.Text) > 64 {
+			t.Errorf("chunk %d has %d words, over 64", i, words(c.Text))
 		}
-		if !strings.HasPrefix(c, "T\n\n") {
+		if !strings.HasPrefix(c.Text, "T\n\n") {
 			t.Errorf("chunk %d does not start with the title", i)
 		}
 	}
-	if !strings.Contains(chunks[0], "S") {
+	if !strings.Contains(chunks[0].Text, "S") {
 		t.Error("the first chunk lacks the summary")
 	}
 }
@@ -90,5 +90,57 @@ func TestChunkEndsWhenTheTitleFillsTheContext(t *testing.T) {
 	n := Note{Title: strings.Repeat("word ", 40), Body: "some body text that will not fit"}
 	if cs := Chunk(n, 10, words); len(cs) == 0 {
 		t.Fatal("no chunk")
+	}
+}
+
+func TestChunkKeepsHeadingPathAndLines(t *testing.T) {
+	text := "---\ntitle: T\nsummary: S\n---\n# Top\n\nintro\n\n## One\n\n```sh\n# not a heading\n```\n\nfirst\n\n## Two\n\n" +
+		strings.Repeat("word ", 30) + "\n\n### Deep\n\ndeep text\n"
+	lines := strings.Split(text, "\n")
+	n := ParseNote("t.md", text)
+	if n.Line != 4 {
+		t.Fatalf("body starts after %d lines, want 4", n.Line)
+	}
+	cs := Chunk(n, 20, words)
+	var deep *Section
+	for i, c := range cs {
+		if c.From < 1 || c.To < c.From || c.To > len(lines) {
+			t.Fatalf("chunk %d: lines %d-%d", i, c.From, c.To)
+		}
+		if strings.Contains(c.Text, "deep text") {
+			deep = &cs[i]
+		}
+	}
+	if deep == nil || deep.Heading != "Top > Two > Deep" || lines[deep.From-1] != "### Deep" || !strings.Contains(lines[deep.To-1], "deep text") {
+		t.Fatalf("deep chunk: %+v", deep)
+	}
+	if cs[0].Heading != "Top" || lines[cs[0].From-1] != "# Top" {
+		t.Errorf("first chunk: %+v", cs[0])
+	}
+	for _, c := range cs {
+		if strings.Contains(c.Text, "not a heading") && c.Heading != "Top > One" {
+			t.Errorf("a # line in a code fence changed the heading: %+v", c)
+		}
+	}
+}
+
+func TestWriterKeepsTheSectionOfAChunk(t *testing.T) {
+	ix, err := Open(filepath.Join(t.TempDir(), "i.sqlite"), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ix.Close()
+	ix.db.Exec(`INSERT INTO docs(id, path, title, hash) VALUES (1,'a','a','h')`)
+	done := make(chan piece, 1)
+	done <- piece{doc: 1, of: 1, vec: []float32{1, 0}, head: "A > B", from: 7, to: 12}
+	close(done)
+	if _, err := ix.writeVectors(done); err != nil {
+		t.Fatal(err)
+	}
+	var head string
+	var from, to int
+	ix.db.QueryRow(`SELECT heading, from_line, to_line FROM chunks`).Scan(&head, &from, &to)
+	if head != "A > B" || from != 7 || to != 12 {
+		t.Errorf("got %q %d-%d", head, from, to)
 	}
 }

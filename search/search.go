@@ -2,6 +2,8 @@ package search
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -9,12 +11,18 @@ import (
 
 // Hit is one note found by a search. DocID is the first 6 hex characters of
 // the SHA-256 of the file, the id read_files opens besides the path.
+// Heading and From..To name the section that matched, as lines of the file: a
+// semantic hit's best chunk, a keyword hit's snippet. Both are empty when the
+// hit has none.
 type Hit struct {
 	Path    string  `json:"path"`
 	DocID   string  `json:"docid"`
 	Title   string  `json:"title"`
 	Score   float64 `json:"score"`
 	Snippet string  `json:"snippet,omitempty"`
+	Heading string  `json:"heading,omitempty"`
+	From    int     `json:"from,omitempty"`
+	To      int     `json:"to,omitempty"`
 }
 
 var word = regexp.MustCompile(`[\p{L}\p{N}_]+`)
@@ -120,7 +128,8 @@ func (ix *Index) SearchFiltered(q string, mode Mode, limit int, fs []Filter) ([]
 	}
 	switch mode {
 	case ModeKeyword:
-		return ix.keyword(q, limit, where, wargs)
+		hits, err := ix.keyword(q, limit, where, wargs)
+		return ix.withLines(hits), err
 	case ModeSemantic:
 		hits, err := ix.semantic(q, limit, where, wargs)
 		return ix.withSnippets(hits, q), err
@@ -130,13 +139,13 @@ func (ix *Index) SearchFiltered(q string, mode Mode, limit int, fs []Filter) ([]
 			return nil, err
 		}
 		if ix.Cfg == nil {
-			return cut(kw, limit), nil
+			return ix.withLines(cut(kw, limit)), nil
 		}
 		vec, err := ix.semantic(q, LegSize, where, wargs)
 		if err != nil {
 			return nil, err
 		}
-		return ix.withSnippets(cut(fuse([][]Hit{vec, kw}, []float64{1, KeywordWeight}), limit), q), nil
+		return ix.withLines(ix.withSnippets(cut(fuse([][]Hit{vec, kw}, []float64{1, KeywordWeight}), limit), q)), nil
 	}
 	return nil, fmt.Errorf("unknown mode %q", mode)
 }
@@ -163,7 +172,7 @@ func (ix *Index) scan(qv []float32, where string, wargs []any) ([]Hit, error) {
 	if where != "" {
 		where = " WHERE " + where
 	}
-	rows, err := ix.db.Query(`SELECT c.doc_id, d.path, d.hash, d.title, c.vec FROM chunks c JOIN docs d ON d.id = c.doc_id`+where, wargs...)
+	rows, err := ix.db.Query(`SELECT c.doc_id, d.path, d.hash, d.title, c.vec, c.heading, c.from_line, c.to_line FROM chunks c JOIN docs d ON d.id = c.doc_id`+where, wargs...)
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +183,7 @@ func (ix *Index) scan(qv []float32, where string, wargs []any) ([]Hit, error) {
 		var h Hit
 		var hash string
 		var b []byte
-		if err := rows.Scan(&id, &h.Path, &hash, &h.Title, &b); err != nil {
+		if err := rows.Scan(&id, &h.Path, &hash, &h.Title, &b, &h.Heading, &h.From, &h.To); err != nil {
 			return nil, err
 		}
 		if len(b) != 4*len(qv) {
@@ -246,4 +255,68 @@ func cut(h []Hit, n int) []Hit {
 		return h[:n]
 	}
 	return h
+}
+
+// withLines gives each hit that has no section yet, a keyword hit, the lines
+// of its snippet and the heading they sit under. The snippet is a piece of the
+// note's text, so it is found in the file; one that is not, such as a match
+// in the summary, is on a line of the frontmatter; one not found has none.
+func (ix *Index) withLines(hits []Hit) []Hit {
+	for i := range hits {
+		h := &hits[i]
+		if h.From != 0 || h.Snippet == "" {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(ix.Root, h.Path))
+		if err != nil {
+			continue
+		}
+		h.Heading, h.From, h.To = snippetLines(string(data), h.Snippet)
+	}
+	return hits
+}
+
+// snippetLines finds the lines of a snippet that hold its matched words, from
+// the first marker to the last, in the note's text, and returns them with the
+// heading above them. Zero lines when the text is not found.
+func snippetLines(text, snippet string) (string, int, int) {
+	a, b := strings.Index(snippet, ">>>"), strings.LastIndex(snippet, "<<<")
+	if a < 0 || b < a {
+		return "", 0, 0
+	}
+	lo := strings.LastIndex(snippet[:a], "\n") + 1
+	hi := len(snippet)
+	if k := strings.Index(snippet[b:], "\n"); k >= 0 {
+		hi = b + k
+	}
+	// The index holds the summary and the body joined by a blank line, so a
+	// region that crosses that join is not in the file: try its marked lines
+	// one by one, last first, as well.
+	clean := strings.NewReplacer(">>>", "", "<<<", "")
+	cands := []string{snippet[lo:hi]}
+	marked := strings.Split(snippet[lo:hi], "\n")
+	for i := len(marked) - 1; i >= 0 && len(marked) > 1; i-- {
+		if strings.Contains(marked[i], ">>>") {
+			cands = append(cands, marked[i])
+		}
+	}
+	frag, at := "", -1
+	for _, c := range cands {
+		if frag = strings.Trim(clean.Replace(c), "…"); frag != "" {
+			if at = strings.Index(text, frag); at >= 0 {
+				break
+			}
+		}
+	}
+	if at < 0 {
+		return "", 0, 0
+	}
+	n := ParseNote("", text)
+	from := 1 + strings.Count(text[:at], "\n")
+	to := from + strings.Count(frag, "\n")
+	heading := ""
+	if i := from - n.Line - 1; i >= 0 {
+		heading = headingPaths(strings.Split(n.Body, "\n"))[i]
+	}
+	return heading, from, to
 }
