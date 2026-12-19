@@ -56,7 +56,7 @@ func (ix *Index) factors(paths []string) (map[string]float64, map[string]string)
 			if i < ix.Rank.Top {
 				continue
 			}
-			for _, t := range paths[:min(ix.Rank.Top, len(paths))] {
+			for _, t := range paths[:max(0, min(ix.Rank.Top, len(paths)))] {
 				if links[t][noteID(p)] || links[p][noteID(t)] {
 					f[p] *= 1 + ix.Rank.Lift
 					break
