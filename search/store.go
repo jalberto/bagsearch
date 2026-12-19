@@ -110,6 +110,14 @@ func encode(v []float32) []byte {
 	return b
 }
 
+func decode(b []byte) []float32 {
+	v := make([]float32, len(b)/4)
+	for i := range v {
+		v[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:]))
+	}
+	return v
+}
+
 func dot(b []byte, q []float32) float32 {
 	var s float32
 	for i := range q {
