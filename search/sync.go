@@ -209,7 +209,7 @@ func putDoc(tx *sql.Tx, f file) error {
 			return err
 		}
 	}
-	_, err = tx.Exec(`INSERT INTO docs_fts(rowid, title, body) VALUES (?,?,?)`, id, n.Title, n.Summary+"\n\n"+n.Body)
+	_, err = tx.Exec(`INSERT INTO docs_fts(rowid, title, body, ids) VALUES (?,?,?,?)`, id, n.Title, n.Summary+"\n\n"+n.Body, strings.TrimSuffix(f.rel, ".md")+" "+f.hash[:6])
 	return err
 }
 

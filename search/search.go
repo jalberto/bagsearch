@@ -55,6 +55,26 @@ func ftsQuery(q string) string {
 	return strings.Join(terms, " OR ")
 }
 
+var (
+	docidQuery = regexp.MustCompile(`^#[0-9a-f]{6}$`)
+	slugQuery  = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+){2,}$`)
+)
+
+// IDShaped reports whether q is one token shaped like a docid (# and 6 hex
+// characters), a kebab-case file id with at least two dashes, or a path with a
+// / that ends in .md.
+func IDShaped(q string) bool {
+	q = strings.TrimSpace(q)
+	return docidQuery.MatchString(q) || slugQuery.MatchString(q) ||
+		(strings.Contains(q, "/") && !strings.ContainsAny(q, " \t") && strings.HasSuffix(q, ".md"))
+}
+
+// idQuery makes the FTS5 query that finds the note an id-shaped q names: its
+// words, stop words too, in a row in the note's path or docid.
+func idQuery(q string) string {
+	return `ids : "` + strings.Join(word.FindAllString(strings.ToLower(strings.TrimSuffix(strings.TrimSpace(q), ".md")), -1), " ") + `"`
+}
+
 // Keyword returns up to limit notes in which any word of q matches, best first,
 // with a snippet each.
 func (ix *Index) Keyword(q string, limit int) ([]Hit, error) {
@@ -63,15 +83,26 @@ func (ix *Index) Keyword(q string, limit int) ([]Hit, error) {
 
 // keyword is Keyword with the SQL condition of the filters, if there are any.
 func (ix *Index) keyword(q string, limit int, where string, wargs []any) ([]Hit, error) {
+	if where != "" {
+		where = " AND " + where
+	}
+	if IDShaped(q) {
+		// A note that the id names comes first; with none, the words of the id search as any query does.
+		hits, err := ix.queryKeyword(idQuery(q), limit, where, wargs)
+		if err != nil || len(hits) > 0 {
+			return hits, err
+		}
+	}
 	fq := ftsQuery(q)
 	if fq == "" {
 		return nil, nil
 	}
-	if where != "" {
-		where = " AND " + where
-	}
+	return ix.queryKeyword(fq, limit, where, wargs)
+}
+
+func (ix *Index) queryKeyword(fq string, limit int, where string, wargs []any) ([]Hit, error) {
 	rows, err := ix.db.Query(`
-		SELECT d.path, d.hash, d.title, bm25(docs_fts, 3.0, 1.0) AS s,
+		SELECT d.path, d.hash, d.title, bm25(docs_fts, 3.0, 1.0, 25.0) AS s,
 			snippet(docs_fts, 1, '>>>', '<<<', '…', 16)
 		FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid
 		WHERE docs_fts MATCH ?`+where+` ORDER BY s LIMIT ?`, append(append([]any{fq}, wargs...), limit)...)

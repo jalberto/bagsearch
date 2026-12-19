@@ -15,7 +15,7 @@ import (
 
 // version names the layout of the index. A file with another version is
 // emptied and built again.
-const version = "4"
+const version = "5"
 
 const chunkerVersion = "c3"
 
@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS docs (
 	id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, title TEXT NOT NULL, hash TEXT NOT NULL,
 	embedded INTEGER NOT NULL DEFAULT 0);
-CREATE VIRTUAL TABLE IF NOT EXISTS docs_fts USING fts5(title, body, tokenize='porter unicode61');
+CREATE VIRTUAL TABLE IF NOT EXISTS docs_fts USING fts5(title, body, ids, tokenize='porter unicode61');
 CREATE TABLE IF NOT EXISTS chunks (
 	doc_id INTEGER NOT NULL, seq INTEGER NOT NULL, vec BLOB NOT NULL,
 	heading TEXT NOT NULL DEFAULT '', from_line INTEGER NOT NULL DEFAULT 0, to_line INTEGER NOT NULL DEFAULT 0,
@@ -64,8 +64,8 @@ func Open(dbPath, root string) (*Index, error) {
 	var have string
 	db.QueryRow(`SELECT value FROM meta WHERE key='version'`).Scan(&have)
 	if have != version {
-		// The chunks table is dropped, not emptied: a new version may change its columns.
-		if _, err := db.Exec(`DELETE FROM docs; DELETE FROM docs_fts; DROP TABLE chunks; DELETE FROM fields; INSERT OR REPLACE INTO meta VALUES ('version', ?)`, version); err != nil {
+		// The chunks and docs_fts tables are dropped, not emptied: a new version may change their columns.
+		if _, err := db.Exec(`DELETE FROM docs; DROP TABLE docs_fts; DROP TABLE chunks; DELETE FROM fields; INSERT OR REPLACE INTO meta VALUES ('version', ?)`, version); err != nil {
 			db.Close()
 			return nil, err
 		}
