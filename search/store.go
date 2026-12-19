@@ -15,7 +15,7 @@ import (
 
 // version names the layout of the index. A file with another version is
 // emptied and built again.
-const version = "2"
+const version = "3"
 
 const chunkerVersion = "c2"
 
@@ -24,6 +24,10 @@ type Index struct {
 	db   *sql.DB
 	Root string
 	Cfg  *Config // nil: keyword search only
+
+	// FieldTypes says which frontmatter keys are numbers, by key: "number".
+	// A key not named compares as text. The caller reads it from the bag's schemas.
+	FieldTypes map[string]string
 
 	embOnce sync.Once
 	emb     *Embedder
@@ -38,6 +42,9 @@ CREATE TABLE IF NOT EXISTS docs (
 CREATE VIRTUAL TABLE IF NOT EXISTS docs_fts USING fts5(title, body, tokenize='porter unicode61');
 CREATE TABLE IF NOT EXISTS chunks (
 	doc_id INTEGER NOT NULL, seq INTEGER NOT NULL, vec BLOB NOT NULL, PRIMARY KEY (doc_id, seq));
+CREATE TABLE IF NOT EXISTS fields (doc_id INTEGER NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, num REAL);
+CREATE INDEX IF NOT EXISTS fields_key ON fields(key, value);
+CREATE INDEX IF NOT EXISTS fields_doc ON fields(doc_id);
 `
 
 // Open opens or creates the index at dbPath for the notes under root. Set
@@ -55,7 +62,7 @@ func Open(dbPath, root string) (*Index, error) {
 	var have string
 	db.QueryRow(`SELECT value FROM meta WHERE key='version'`).Scan(&have)
 	if have != version {
-		if _, err := db.Exec(`DELETE FROM docs; DELETE FROM docs_fts; DELETE FROM chunks; INSERT OR REPLACE INTO meta VALUES ('version', ?)`, version); err != nil {
+		if _, err := db.Exec(`DELETE FROM docs; DELETE FROM docs_fts; DELETE FROM chunks; DELETE FROM fields; INSERT OR REPLACE INTO meta VALUES ('version', ?)`, version); err != nil {
 			db.Close()
 			return nil, err
 		}
