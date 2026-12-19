@@ -165,7 +165,7 @@ func (ix *Index) syncText(st *SyncStats) error {
 	for p, k := range known {
 		if !seen[p] {
 			st.Removed++
-			for _, q := range []string{`DELETE FROM docs WHERE id=?`, `DELETE FROM docs_fts WHERE rowid=?`, `DELETE FROM chunks WHERE doc_id=?`} {
+			for _, q := range []string{`DELETE FROM docs WHERE id=?`, `DELETE FROM docs_fts WHERE rowid=?`, `DELETE FROM chunks WHERE doc_id=?`, `DELETE FROM fields WHERE doc_id=?`} {
 				if _, err := tx.Exec(q, k[0]); err != nil {
 					return err
 				}
@@ -189,12 +189,17 @@ func putDoc(tx *sql.Tx, f file) error {
 	case err != nil:
 		return err
 	default:
-		for _, q := range []string{`DELETE FROM docs_fts WHERE rowid=?`, `DELETE FROM chunks WHERE doc_id=?`} {
+		for _, q := range []string{`DELETE FROM docs_fts WHERE rowid=?`, `DELETE FROM chunks WHERE doc_id=?`, `DELETE FROM fields WHERE doc_id=?`} {
 			if _, err := tx.Exec(q, id); err != nil {
 				return err
 			}
 		}
 		if _, err := tx.Exec(`UPDATE docs SET title=?, hash=?, embedded=0 WHERE id=?`, n.Title, f.hash, id); err != nil {
+			return err
+		}
+	}
+	for _, r := range Fields(f.text) {
+		if _, err := tx.Exec(`INSERT INTO fields(doc_id, key, value, num) VALUES (?,?,?,?)`, id, r.Key, r.Value, r.Num); err != nil {
 			return err
 		}
 	}
