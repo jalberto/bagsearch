@@ -57,6 +57,9 @@ func Chunk(n Note, max int, count func(string) int) []string {
 	// Pieces are cut to fit beside the longer first prefix, so no chunk,
 	// first or not, runs over the model's context.
 	room := budget(first)
+	if room < 1 {
+		room = 1
+	}
 	for _, s := range sections {
 		for _, piece := range split(s, room, count) {
 			add(piece)
@@ -110,8 +113,11 @@ func split(s string, max int, count func(string) int) []string {
 		}
 		return out
 	}
-	// One long line: halve it until it fits.
+	// One long line: halve it until it fits, or until one character is left.
 	r := []rune(s)
+	if len(r) <= 1 {
+		return []string{s}
+	}
 	h := len(r) / 2
 	return append(split(string(r[:h]), max, count), split(string(r[h:]), max, count)...)
 }

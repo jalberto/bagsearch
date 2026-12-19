@@ -83,3 +83,12 @@ func TestWriterStoresOnlyWholeNotes(t *testing.T) {
 		t.Fatalf("want note 1 whole and note 2 absent, got %d chunks and %d notes", stored, embedded)
 	}
 }
+
+// A title longer than the model's context leaves no room for the body: the
+// chunker must still end, and the embedder cuts the chunk to the context.
+func TestChunkEndsWhenTheTitleFillsTheContext(t *testing.T) {
+	n := Note{Title: strings.Repeat("word ", 40), Body: "some body text that will not fit"}
+	if cs := Chunk(n, 10, words); len(cs) == 0 {
+		t.Fatal("no chunk")
+	}
+}
