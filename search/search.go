@@ -23,6 +23,7 @@ type Hit struct {
 	Heading string  `json:"heading,omitempty"`
 	From    int     `json:"from,omitempty"`
 	To      int     `json:"to,omitempty"`
+	Status  string  `json:"status,omitempty"` // only List fills it
 }
 
 var word = regexp.MustCompile(`[\p{L}\p{N}_]+`)
@@ -130,6 +131,36 @@ func (ix *Index) Empty() (bool, error) {
 	var n int
 	err := ix.db.QueryRow(`SELECT count(*) FROM docs`).Scan(&n)
 	return n == 0, err
+}
+
+// List returns every note that passes the filters, by path, with the field
+// status when it has one. It is a search with no words and no limit.
+func (ix *Index) List(fs []Filter) ([]Hit, error) {
+	where, wargs, err := ix.where(fs)
+	if err != nil {
+		return nil, err
+	}
+	if where != "" {
+		where = " WHERE " + where
+	}
+	rows, err := ix.db.Query(`SELECT d.path, d.hash, d.title,
+		COALESCE((SELECT f.value FROM fields f WHERE f.doc_id=d.id AND f.key='status' LIMIT 1), '')
+		FROM docs d`+where+` ORDER BY d.path`, wargs...)
+	if err != nil {
+		return nil, fmt.Errorf("list: %w", err)
+	}
+	defer rows.Close()
+	var hits []Hit
+	for rows.Next() {
+		var h Hit
+		var hash string
+		if err := rows.Scan(&h.Path, &hash, &h.Title, &h.Status); err != nil {
+			return nil, err
+		}
+		h.DocID = hash[:6]
+		hits = append(hits, h)
+	}
+	return hits, rows.Err()
 }
 
 // Mode chooses the search.
