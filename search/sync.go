@@ -213,6 +213,9 @@ type piece struct {
 	seq  int
 	of   int // chunks in its note
 	text string
+	head string // heading path and lines of the section, as in Section
+	from int
+	to   int
 	vec  []float32
 }
 
@@ -280,7 +283,7 @@ func (ix *Index) embedPending(st *SyncStats) (int, error) {
 				cs := Chunk(ParseNote(d.path, string(data)), max, emb.CountTokens)
 				for i, c := range cs {
 					select {
-					case pieces <- piece{doc: d.id, seq: i, of: len(cs), text: c}:
+					case pieces <- piece{doc: d.id, seq: i, of: len(cs), text: c.Text, head: c.Heading, from: c.From, to: c.To}:
 					case <-ctx.Done():
 						return
 					}
@@ -382,7 +385,7 @@ func (ix *Index) writeVectors(done <-chan piece) (int, error) {
 			return total, err
 		}
 		for _, q := range ps {
-			if _, err := tx.Exec(`INSERT INTO chunks VALUES (?,?,?)`, q.doc, q.seq, encode(q.vec)); err != nil {
+			if _, err := tx.Exec(`INSERT INTO chunks VALUES (?,?,?,?,?,?)`, q.doc, q.seq, encode(q.vec), q.head, q.from, q.to); err != nil {
 				return total, err
 			}
 		}

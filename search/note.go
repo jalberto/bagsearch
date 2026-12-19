@@ -6,9 +6,10 @@ import (
 )
 
 // Note is a Markdown file split into its frontmatter title and summary and
-// its body.
+// its body. Line is how many lines of the file come before the body.
 type Note struct {
 	Title, Summary, Body string
+	Line                 int
 }
 
 var fmField = regexp.MustCompile(`(?m)^(title|summary):\s*(.*)$`)
@@ -31,6 +32,7 @@ func ParseNote(path, text string) Note {
 			}
 		}
 	}
+	n.Line = strings.Count(text[:len(text)-len(n.Body)], "\n")
 	if n.Title == "" {
 		for _, l := range strings.Split(n.Body, "\n") {
 			if strings.HasPrefix(l, "# ") {

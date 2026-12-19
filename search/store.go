@@ -15,9 +15,9 @@ import (
 
 // version names the layout of the index. A file with another version is
 // emptied and built again.
-const version = "3"
+const version = "4"
 
-const chunkerVersion = "c2"
+const chunkerVersion = "c3"
 
 // Index is one bag's search index.
 type Index struct {
@@ -41,7 +41,9 @@ CREATE TABLE IF NOT EXISTS docs (
 	embedded INTEGER NOT NULL DEFAULT 0);
 CREATE VIRTUAL TABLE IF NOT EXISTS docs_fts USING fts5(title, body, tokenize='porter unicode61');
 CREATE TABLE IF NOT EXISTS chunks (
-	doc_id INTEGER NOT NULL, seq INTEGER NOT NULL, vec BLOB NOT NULL, PRIMARY KEY (doc_id, seq));
+	doc_id INTEGER NOT NULL, seq INTEGER NOT NULL, vec BLOB NOT NULL,
+	heading TEXT NOT NULL DEFAULT '', from_line INTEGER NOT NULL DEFAULT 0, to_line INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (doc_id, seq));
 CREATE TABLE IF NOT EXISTS fields (doc_id INTEGER NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, num REAL);
 CREATE INDEX IF NOT EXISTS fields_key ON fields(key, value);
 CREATE INDEX IF NOT EXISTS fields_doc ON fields(doc_id);
@@ -62,9 +64,14 @@ func Open(dbPath, root string) (*Index, error) {
 	var have string
 	db.QueryRow(`SELECT value FROM meta WHERE key='version'`).Scan(&have)
 	if have != version {
-		if _, err := db.Exec(`DELETE FROM docs; DELETE FROM docs_fts; DELETE FROM chunks; DELETE FROM fields; INSERT OR REPLACE INTO meta VALUES ('version', ?)`, version); err != nil {
+		// The chunks table is dropped, not emptied: a new version may change its columns.
+		if _, err := db.Exec(`DELETE FROM docs; DELETE FROM docs_fts; DROP TABLE chunks; DELETE FROM fields; INSERT OR REPLACE INTO meta VALUES ('version', ?)`, version); err != nil {
 			db.Close()
 			return nil, err
+		}
+		if _, err := db.Exec(schema); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("schema: %w", err)
 		}
 	}
 	return &Index{db: db, Root: root}, nil
