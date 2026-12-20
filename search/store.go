@@ -1,6 +1,8 @@
-// Package search is mathom's own search over a folder of Markdown notes:
-// keyword search with SQLite FTS5, in one SQLite file per bag. The file is
-// derived: delete it and the next Sync builds it again from the notes.
+// Package search finds notes in a folder of Markdown files: keyword search
+// with SQLite FTS5, semantic search with a small GGUF embedding model run by
+// llama.cpp, and the two merged by reciprocal rank fusion. It keeps one SQLite
+// file per folder. The file is derived: delete it and the next Sync builds it
+// again from the notes.
 package search
 
 import (

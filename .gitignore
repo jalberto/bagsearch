@@ -1,0 +1,6 @@
+/bagsearch
+/out/
+scripts/wordlists/
+__pycache__/
+*.gguf
+*.sqlite
