@@ -126,7 +126,9 @@ loses the ones you cut (Irish fell from 19 to 11 when it was cut). Keep a
 language if you might search in it. A word that lost its own token still works:
 it splits into smaller pieces.
 
-Any other GGUF embedding model works with `-model path/to/model.gguf`. Some
+A trimmed English and Spanish build (31.5 MB, the row "trimmed to en, es" above)
+is published with this repository: `bagsearch -model granite-en-es sync`
+downloads it. Any other GGUF embedding model works with `-model path/to/model.gguf`. Some
 want a prefix on queries or chunks; the library takes `QueryPrefix` and
 `DocPrefix` in `search.Config`.
 

@@ -42,9 +42,16 @@ const DefaultModel = "granite-multilingual"
 
 // Models are the models known by name. IBM's Granite Embedding 107M
 // multilingual (Apache 2.0, 100+ languages, 384 dimensions) is the default:
-// Bartowski's Q8_0 conversion, 115 MB. A smaller model made with
-// scripts/ is used by path, or by adding it here.
+// Bartowski's Q8_0 conversion, 115 MB. "granite-en-es" is the same model with
+// its vocabulary trimmed to English and Spanish (scripts/trim_vocab.py), 31.5
+// MB, from this repository's release model-granite-en-es-1. Your own model is
+// used by path.
 var Models = map[string]Model{
+	"granite-en-es": {
+		File: "granite-107m-en-es-q8_0.gguf",
+		URL:  "https://github.com/jalberto/bagsearch/releases/download/model-granite-en-es-1/granite-107m-en-es-q8_0.gguf",
+		SHA:  "1ec7d633cb1abbd9a9a7f48a4e0a91aa6618455817a7962dce7a98278e1ab0ae",
+	},
 	"granite-multilingual": {
 		File: "granite-embedding-107m-multilingual-Q8_0.gguf",
 		URL:  "https://huggingface.co/bartowski/granite-embedding-107m-multilingual-GGUF/resolve/main/granite-embedding-107m-multilingual-Q8_0.gguf",
