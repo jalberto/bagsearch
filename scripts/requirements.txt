@@ -1,0 +1,4 @@
+# for trim_vocab.py (CPU torch is enough)
+torch
+sentence-transformers
+tokenizers
