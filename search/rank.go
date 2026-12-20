@@ -1,7 +1,6 @@
 package search
 
 import (
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -47,7 +46,7 @@ func (ix *Index) factors(paths []string) (map[string]float64, map[string]string)
 			}
 		}
 		if i < ix.Rank.Top || ix.Rank.Lift > 0 {
-			data, _ := os.ReadFile(filepath.Join(ix.Root, p))
+			data, _ := ix.readNoteIn(p)
 			l := map[string]bool{}
 			for _, m := range wikilink.FindAllStringSubmatch(string(data), -1) {
 				l[strings.TrimSpace(m[1])] = true

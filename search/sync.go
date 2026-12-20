@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -13,12 +14,14 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 )
 
 // SyncStats says what a sync changed.
 type SyncStats struct {
 	Files, Changed, Removed, Chunks int
+	Skipped                         int // files left out: not text, too large, or not a plain file
 	Device                          Device
 }
 
@@ -107,6 +110,13 @@ func (ix *Index) syncText(st *SyncStats) error {
 	}
 	st.Files = len(paths)
 
+	root, err := os.OpenRoot(ix.Root)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	var skipped atomic.Int64
+
 	// Readers hash every file; only changed ones go on to the writer.
 	in := make(chan string)
 	changed := make(chan file)
@@ -118,12 +128,17 @@ func (ix *Index) syncText(st *SyncStats) error {
 		go func() {
 			defer wg.Done()
 			for rel := range in {
-				data, err := os.ReadFile(filepath.Join(ix.Root, rel))
+				data, err := readNote(root, rel)
+				if errors.Is(err, errSkipNote) {
+					skipped.Add(1)
+					continue
+				}
 				if err != nil {
 					errOnce.Do(func() { readErr = err })
 					continue
 				}
 				if !isText(data) { // the tokenizer takes a C string, and one such file aborted the whole sync
+					skipped.Add(1)
 					continue
 				}
 				sum := sha256.Sum256(data)
@@ -158,6 +173,7 @@ func (ix *Index) syncText(st *SyncStats) error {
 			st.Changed++
 		}
 	}
+	st.Skipped = int(skipped.Load())
 	if readErr != nil {
 		return readErr
 	}
@@ -251,9 +267,14 @@ func (ix *Index) embedPending(st *SyncStats) (int, error) {
 	if len(todo) == 0 {
 		return 0, nil
 	}
+	root, err := os.OpenRoot(ix.Root)
+	if err != nil {
+		return 0, err
+	}
+	defer root.Close()
 	var bytes int64
 	for _, d := range todo {
-		if fi, err := os.Stat(filepath.Join(ix.Root, d.path)); err == nil {
+		if fi, err := root.Stat(d.path); err == nil {
 			bytes += fi.Size()
 		}
 	}
@@ -281,7 +302,7 @@ func (ix *Index) embedPending(st *SyncStats) (int, error) {
 		go func() {
 			defer cw.Done()
 			for d := range docs {
-				data, err := os.ReadFile(filepath.Join(ix.Root, d.path))
+				data, err := readNote(root, d.path)
 				if err != nil {
 					fail(err)
 					continue

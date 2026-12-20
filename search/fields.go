@@ -27,7 +27,7 @@ func Fields(text string) []FieldRow {
 		return nil
 	}
 	end := strings.Index(text[4:], "\n---")
-	if end < 0 {
+	if end < 0 || end > maxFrontMatter {
 		return nil
 	}
 	var doc yaml.Node

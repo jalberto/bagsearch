@@ -19,7 +19,7 @@ var fmField = regexp.MustCompile(`(?m)^(title|summary):\s*(.*)$`)
 func ParseNote(path, text string) Note {
 	n := Note{Body: text}
 	if strings.HasPrefix(text, "---\n") {
-		if end := strings.Index(text[4:], "\n---"); end >= 0 {
+		if end := strings.Index(text[4:], "\n---"); end >= 0 && end <= maxFrontMatter {
 			fm := text[4 : 4+end]
 			n.Body = strings.TrimLeft(text[4+end+4:], "\n")
 			for _, m := range fmField.FindAllStringSubmatch(fm, -1) {

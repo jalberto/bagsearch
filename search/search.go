@@ -2,8 +2,6 @@ package search
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -337,7 +335,7 @@ func (ix *Index) withLines(hits []Hit) []Hit {
 		if h.From != 0 || h.Snippet == "" {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(ix.Root, h.Path))
+		data, err := ix.readNoteIn(h.Path)
 		if err != nil {
 			continue
 		}

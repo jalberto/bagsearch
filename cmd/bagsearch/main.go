@@ -114,6 +114,9 @@ func main() {
 			fail(err)
 		}
 		fmt.Printf("%d files, %d changed, %d removed, %d chunks embedded in %.1fs", st.Files, st.Changed, st.Removed, st.Chunks, time.Since(t).Seconds())
+		if st.Skipped > 0 {
+			fmt.Printf(", %d skipped (not text, too large or not a plain file)", st.Skipped)
+		}
 		if st.Device != "" {
 			fmt.Printf(" on the %s", st.Device)
 		}
