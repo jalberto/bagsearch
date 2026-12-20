@@ -167,6 +167,19 @@ What bagsearch does not have: PicoQMD's reranker. Follow-up work such as a cross
 memory, 19 to 23 of 24 across two folders against 18 for cosine rescoring) was
 measured and left out.
 
+## How it was made
+
+This code was written with AI assistance: Claude (Anthropic) wrote most of it,
+working from requests, reviews and measurements by me. It began as the search
+of mathom, a personal experiment in keeping notes, tasks and decisions as
+Markdown in git repositories that people and AI agents work in together. This
+repository is that search split out so it can be used on its own. The history
+of `search/` is kept from there.
+
+Treat it as an experiment: the tests pass and the numbers above were measured,
+but it has had one user and one set of notes. Read the code before you rely on
+it, and open an issue if something is wrong.
+
 ## Tests
 
 ```sh
