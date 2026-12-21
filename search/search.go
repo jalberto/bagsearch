@@ -100,6 +100,7 @@ func (ix *Index) keyword(q string, limit int, where string, wargs []any) ([]Hit,
 }
 
 func (ix *Index) queryKeyword(fq string, limit int, where string, wargs []any) ([]Hit, error) {
+	where, wargs = ix.inFolder(" AND ", where, wargs)
 	rows, err := ix.db.Query(`
 		SELECT d.path, d.hash, d.title, bm25(docs_fts, 3.0, 1.0, 25.0) AS s,
 			snippet(docs_fts, 1, '>>>', '<<<', '…', 16)
@@ -141,6 +142,7 @@ func (ix *Index) List(fs []Filter) ([]Hit, error) {
 	if where != "" {
 		where = " WHERE " + where
 	}
+	where, wargs = ix.inFolder(" WHERE ", where, wargs)
 	rows, err := ix.db.Query(`SELECT d.path, d.hash, d.title,
 		COALESCE((SELECT f.value FROM fields f WHERE f.doc_id=d.id AND f.key='status' LIMIT 1), '')
 		FROM docs d`+where+` ORDER BY d.path`, wargs...)
@@ -240,6 +242,7 @@ func (ix *Index) scan(qv []float32, where string, wargs []any) ([]Hit, error) {
 	if where != "" {
 		where = " WHERE " + where
 	}
+	where, wargs = ix.inFolder(" WHERE ", where, wargs)
 	rows, err := ix.db.Query(`SELECT c.doc_id, d.path, d.hash, d.title, c.vec, c.heading, c.from_line, c.to_line FROM chunks c JOIN docs d ON d.id = c.doc_id`+where, wargs...)
 	if err != nil {
 		return nil, err

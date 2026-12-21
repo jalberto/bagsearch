@@ -33,6 +33,10 @@ type Index struct {
 
 	Rank *Rank // nil: hybrid and semantic hits keep the order their scores give
 
+	// Folder, when set, keeps every search and list to the notes under this
+	// folder of Root, such as "projects/x". It is applied before any limit.
+	Folder string
+
 	embOnce sync.Once
 	emb     *Embedder
 	embErr  error
