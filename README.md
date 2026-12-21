@@ -47,6 +47,17 @@ pinned libraries; elsewhere copy a llama.cpp b8121 build into `lib/`.
 
 Keyword search only, no download: `-model none`.
 
+## Agent skill (optional)
+
+[`skills/bagsearch/SKILL.md`](skills/bagsearch/SKILL.md) teaches an AI agent to
+use the command. Nothing loads it by itself: copy the folder to where your agent
+reads skills, for Claude Code:
+
+```sh
+git clone --depth 1 https://github.com/jalberto/bagsearch.git
+mkdir -p ~/.claude/skills && cp -r bagsearch/skills/bagsearch ~/.claude/skills/
+```
+
 ## Embedded in another project
 
 Go 1.27 or later. The import is the library; there is no daemon.
