@@ -1,0 +1,154 @@
+# Builds a version tag, runs each archive on its own system, then publishes the
+# GitHub release. Standard runners only: free and unlimited for a public repo.
+#
+#   git tag -a v0.2.0 -m "bagsearch v0.2.0" -m "What changed, in a paragraph."
+#   git push origin v0.2.0
+#
+# The second -m opens the notes; without it they list the commits.
+name: release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"] # not model-*, which holds a model
+  workflow_dispatch: # for a tag older than this file, or a run that failed
+    inputs:
+      tag:
+        description: Existing version tag, such as v0.1.2
+        required: true
+      summary:
+        description: First paragraph of the notes; empty takes it from the tag
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check the tag name
+        run: '[[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::not a version tag: $TAG"; exit 1; }'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          fetch-depth: 0 # the notes list the commits since the last version
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false # a release takes nothing from other runs
+      - name: Test
+        run: go test ./...
+      - name: Build the archives
+        run: |
+          out=$RUNNER_TEMP/dist # outside the tree, so Go does not mark the build as modified
+          mkdir "$out"
+          for target in linux/amd64 darwin/arm64 darwin/amd64; do
+            os=${target%/*} arch=${target#*/}
+            stage=$(mktemp -d)
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -o "$stage/bagsearch" ./cmd/bagsearch
+            cp LICENSE README.md "$stage"
+            tar -C "$stage" --owner=0 --group=0 --numeric-owner --mtime="$(git log -1 --format=%cI)" \
+              -czf "$out/bagsearch_${TAG#v}_${os}_$arch.tar.gz" bagsearch LICENSE README.md
+          done
+          cd "$out"
+          sha256sum -- *.tar.gz | tee checksums.txt
+      - name: Write the notes
+        env:
+          SUMMARY: ${{ inputs.summary }}
+        run: |
+          version=${TAG#v}
+          [ -n "$SUMMARY" ] || SUMMARY=$(git tag -l --format='%(contents:body)' "$TAG")
+          if [ -z "$SUMMARY" ]; then
+            last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$TAG^" 2>/dev/null || true)
+            SUMMARY=$(git log --no-merges --format='- %s' "${last:+$last..}$TAG")
+          fi
+          {
+            printf '%s\n' "$SUMMARY"
+            cat <<NOTES
+
+          ## Install
+
+          \`\`\`sh
+          mise use -g github:jalberto/bagsearch@$version
+          \`\`\`
+
+          Name the version for the first 24 hours: mise hides newer releases for a day by default. After that \`mise use -g github:jalberto/bagsearch\` works too.
+
+          ## Platforms
+
+          | Archive | System | Checked |
+          | --- | --- | --- |
+          | \`linux_amd64\` | Linux x86-64, glibc | sync and search run on a GitHub runner |
+          | \`darwin_arm64\` | macOS, Apple silicon | sync and search run on a GitHub runner |
+          | \`darwin_amd64\` | macOS, Intel | sync and search run on a GitHub runner |
+          NOTES
+          } | tee "$RUNNER_TEMP/dist/notes.md"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: ${{ runner.temp }}/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  run:
+    needs: build
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-latest, target: linux_amd64 }
+          - { runner: macos-latest, target: darwin_arm64 }
+          - { runner: macos-15-intel, target: darwin_amd64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Sync and search with the archive's binary
+        env:
+          TARGET: ${{ matrix.target }}
+          BAGSEARCH_CACHE: ${{ runner.temp }}/cache
+          BAGSEARCH_DEVICE: cpu
+        run: |
+          mkdir bin notes
+          tar -xzf "dist/bagsearch_${TAG#v}_$TARGET.tar.gz" -C bin
+          printf '# Garden\n\nWater the tomatoes every morning in summer.\n' > notes/garden.md
+          printf '# Release\n\nCopy the program to the server and restart it.\n' > notes/release.md
+          b="bin/bagsearch -root notes -model granite-en-es -limit 1"
+          $b sync
+          $b -mode keyword search tomatoes | tee keyword.txt
+          grep -q garden.md keyword.txt
+          $b -mode semantic search "how do we deploy" | tee semantic.txt
+          grep -q release.md semantic.txt
+
+  publish:
+    needs: run
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd dist
+          sha256sum --check checksums.txt
+          gh release create "$TAG" --verify-tag --title "bagsearch $TAG" --notes-file notes.md -- *.tar.gz checksums.txt
