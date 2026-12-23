@@ -48,31 +48,40 @@ func join(a span, sep string, b span) span {
 	return a
 }
 
+// A headingPath is a heading and those above it. It is joined only on use: a
+// note can hold a million headings, each under long ones.
+type headingPath struct {
+	level int
+	title string
+	above *headingPath
+}
+
+func (p *headingPath) String() string {
+	if p == nil {
+		return ""
+	}
+	if p.above == nil {
+		return p.title
+	}
+	return p.above.String() + " > " + p.title
+}
+
 // headingPaths gives, for each line of a body, the path of headings in force
 // there: the line's own heading included. A line in a code fence starts no
 // heading.
-func headingPaths(lines []string) []string {
-	type h struct {
-		level int
-		title string
-	}
-	var stack []h
-	paths := make([]string, len(lines))
-	cur, fence := "", false
+func headingPaths(lines []string) []*headingPath {
+	paths := make([]*headingPath, len(lines))
+	var cur *headingPath
+	fence := false
 	for i, l := range lines {
 		if strings.HasPrefix(l, "```") || strings.HasPrefix(l, "~~~") {
 			fence = !fence
 		} else if !fence && heading.MatchString(l) {
 			level := strings.IndexByte(l, ' ')
-			for len(stack) > 0 && stack[len(stack)-1].level >= level {
-				stack = stack[:len(stack)-1]
+			for cur != nil && cur.level >= level {
+				cur = cur.above
 			}
-			stack = append(stack, h{level, clipTitle(strings.TrimSpace(l[level+1:]))})
-			titles := make([]string, len(stack))
-			for k, s := range stack {
-				titles[k] = s.title
-			}
-			cur = strings.Join(titles, " > ")
+			cur = &headingPath{level, clipTitle(strings.TrimSpace(l[level+1:])), cur}
 		}
 		paths[i] = cur
 	}
@@ -112,12 +121,12 @@ func Chunk(n Note, limit int, count func(string) int) []Section {
 	start := 0
 	for i, l := range lines {
 		if heading.MatchString(l) && i > start && len(sections) < maxSections {
-			sections = append(sections, mk(strings.Join(lines[start:i], "\n"), n.Line+start+1, paths[start]))
+			sections = append(sections, mk(strings.Join(lines[start:i], "\n"), n.Line+start+1, paths[start].String()))
 			start = i
 		}
 	}
 	if start < len(lines) {
-		sections = append(sections, mk(strings.Join(lines[start:], "\n"), n.Line+start+1, paths[start]))
+		sections = append(sections, mk(strings.Join(lines[start:], "\n"), n.Line+start+1, paths[start].String()))
 	}
 
 	var out []Section

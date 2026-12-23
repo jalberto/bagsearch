@@ -420,7 +420,7 @@ func snippetLines(text, snippet string) (string, int, int) {
 	to := from + strings.Count(frag, "\n")
 	heading := ""
 	if i := from - n.Line - 1; i >= 0 {
-		heading = headingPaths(strings.Split(n.Body, "\n"))[i]
+		heading = headingPaths(strings.Split(n.Body, "\n"))[i].String()
 	}
 	return heading, from, to
 }
