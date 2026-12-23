@@ -187,7 +187,7 @@ func (ix *Index) syncText(st *SyncStats) error {
 	for p, k := range known {
 		if !seen[p] {
 			st.Removed++
-			for _, q := range []string{`DELETE FROM docs WHERE id=?`, `DELETE FROM docs_fts WHERE rowid=?`, `DELETE FROM chunks WHERE doc_id=?`, `DELETE FROM fields WHERE doc_id=?`} {
+			for _, q := range []string{`DELETE FROM docs WHERE id=?`, deleteSections, `DELETE FROM chunks WHERE doc_id=?`, `DELETE FROM fields WHERE doc_id=?`} {
 				if _, err := tx.Exec(q, k[0]); err != nil {
 					return err
 				}
@@ -211,7 +211,7 @@ func putDoc(tx *sql.Tx, f file) error {
 	case err != nil:
 		return err
 	default:
-		for _, q := range []string{`DELETE FROM docs_fts WHERE rowid=?`, `DELETE FROM chunks WHERE doc_id=?`, `DELETE FROM fields WHERE doc_id=?`} {
+		for _, q := range []string{deleteSections, `DELETE FROM chunks WHERE doc_id=?`, `DELETE FROM fields WHERE doc_id=?`} {
 			if _, err := tx.Exec(q, id); err != nil {
 				return err
 			}
@@ -225,9 +225,25 @@ func putDoc(tx *sql.Tx, f file) error {
 			return err
 		}
 	}
-	_, err = tx.Exec(`INSERT INTO docs_fts(rowid, title, body, ids) VALUES (?,?,?,?)`, id, n.Title, n.Summary+"\n\n"+n.Body, strings.TrimSuffix(f.rel, ".md")+" "+f.hash[:6])
-	return err
+	ids := strings.TrimSuffix(f.rel, ".md") + " " + f.hash[:6]
+	for i, s := range Chunk(n, sectionTokens, roughTokens) {
+		body := strings.TrimSpace(strings.TrimPrefix(s.Text, n.Title))
+		if _, err := tx.Exec(`INSERT INTO docs_fts(rowid, title, body, ids) VALUES (?,?,?,?)`, id<<sectionBits|int64(i), n.Title, body, ids); err != nil {
+			return err
+		}
+	}
+	return nil
 }
+
+// deleteSections takes the note's id, as a number or as text. It names a range,
+// so a changed note does not read every row of the table.
+const deleteSections = `DELETE FROM docs_fts WHERE rowid >= CAST(?1 AS INTEGER)<<24 AND rowid < (CAST(?1 AS INTEGER)+1)<<24`
+
+// Keyword sections have the size of the embedded ones, but by a rough count:
+// a keyword-only sync has no tokenizer.
+const sectionTokens = 512
+
+func roughTokens(s string) int { return (len(s) + 2) / 3 }
 
 // A piece is one chunk on its way through the pipeline.
 type piece struct {

@@ -11,8 +11,7 @@ var heading = regexp.MustCompile(`^#{1,6} `)
 // A Section is one text to embed and where it came from. Heading is the path of
 // the headings above its start, such as "Results > What the numbers say"; From
 // and To are the 1-based first and last line of the note's file that it covers
-// (0 when it covers none). A chunk that joins several short sections keeps the
-// first one's heading and the lines of all of them.
+// (0 when it covers none).
 type Section struct {
 	Text     string
 	Heading  string
@@ -81,8 +80,9 @@ func headingPaths(lines []string) []string {
 }
 
 // Chunk splits a note into texts that each fit in max tokens, at headings
-// first, then at blank lines, then at lines, then by force. Each chunk starts
-// with the note's title; the first also holds its summary.
+// first, then at blank lines, then at lines, then by force. Short sections are
+// not joined: a vector of several subjects is near none of them. Each chunk
+// starts with the note's title; the first also holds its summary.
 func Chunk(n Note, max int, count func(string) int) []Section {
 	head := n.Title + "\n\n"
 	first := head
@@ -106,27 +106,7 @@ func Chunk(n Note, max int, count func(string) int) []Section {
 	}
 
 	var out []Section
-	var buf span
 	prefix := first
-	flush := func() {
-		if strings.TrimSpace(buf.text) != "" {
-			out = append(out, Section{prefix + strings.TrimSpace(buf.text), buf.heading, buf.from, buf.to})
-			prefix = head
-		}
-		buf = span{}
-	}
-	add := func(piece span) {
-		if buf.text == "" {
-			buf = piece
-			return
-		}
-		if count(buf.text+"\n\n"+piece.text) <= budget(prefix) {
-			buf = join(buf, "\n\n", piece)
-			return
-		}
-		flush()
-		buf = piece
-	}
 	// Pieces are cut to fit beside the longer first prefix, so no chunk,
 	// first or not, runs over the model's context.
 	room := budget(first)
@@ -135,10 +115,12 @@ func Chunk(n Note, max int, count func(string) int) []Section {
 	}
 	for _, s := range sections {
 		for _, piece := range split(s, room, count) {
-			add(piece)
+			if t := strings.TrimSpace(piece.text); t != "" {
+				out = append(out, Section{prefix + t, piece.heading, piece.from, piece.to})
+				prefix = head
+			}
 		}
 	}
-	flush()
 	if len(out) == 0 {
 		out = append(out, Section{Text: strings.TrimSpace(first)})
 	}

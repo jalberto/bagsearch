@@ -1,6 +1,6 @@
 // Package search finds notes in a folder of Markdown files: keyword search
 // with SQLite FTS5, semantic search with a small GGUF embedding model run by
-// llama.cpp, and the two merged by reciprocal rank fusion. It keeps one SQLite
+// llama.cpp, and the two merged by score. It keeps one SQLite
 // file per folder. The file is derived: delete it and the next Sync builds it
 // again from the notes.
 package search
@@ -17,9 +17,14 @@ import (
 
 // version names the layout of the index. A file with another version is
 // emptied and built again.
-const version = "5"
+const version = "6"
 
-const chunkerVersion = "c3"
+const chunkerVersion = "c4"
+
+// sectionBits is the part of a docs_fts rowid that numbers the section; the
+// rest is the note's id, so a note's rows are one range. A note of
+// maxNoteBytes cannot hold 1<<24 sections.
+const sectionBits = 24
 
 // Index is one bag's search index.
 type Index struct {

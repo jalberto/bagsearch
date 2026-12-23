@@ -8,7 +8,7 @@ your own program.
 - **Keyword search**: SQLite FTS5, any word may match (so a full question finds notes).
 - **Semantic search**: [Granite Embedding 107M multilingual](https://huggingface.co/ibm-granite/granite-embedding-107m-multilingual)
   (Apache 2.0, 100+ languages), downloaded on first use.
-- **Hybrid** (default): both, merged by reciprocal rank fusion. Hits are sections with line ranges.
+- **Hybrid** (default): both, merged by score: the cosine plus a small share for the keywords. Hits are sections with line ranges.
 - **Front-matter filters**: `status=todo`, `type!=note`, over the YAML header of each note.
 - **The index is derived**: delete it and the next `sync` rebuilds it from the notes.
 

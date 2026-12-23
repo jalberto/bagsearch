@@ -170,3 +170,30 @@ func TestOpenUpgradesAnIndexWithTheOldKeywordTable(t *testing.T) {
 		t.Errorf("%+v %v", hits, err)
 	}
 }
+
+// A long note whose section answers comes before one with the words far apart,
+// is one hit, and all its sections leave with it.
+func TestKeywordRanksANoteByItsBestSection(t *testing.T) {
+	root, db := t.TempDir(), filepath.Join(t.TempDir(), "x.sqlite")
+	filler := strings.Repeat("other matters filled this part. ", 60)
+	write(t, root, "long.md", "# Long\n\n## One\n\n"+filler+"\n\n## Two\n\nquagga zebra\n\n## Three\n\nquagga "+filler)
+	write(t, root, "apart.md", "# Apart\n\n## One\n\nquagga is here\n\n## Two\n\nzebra is here\n")
+	ix := open(t, root, db)
+	if _, err := ix.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	hits, err := ix.Search("quagga zebra", ModeKeyword, 5)
+	if err != nil || len(hits) != 2 || hits[0].Path != "long.md" || hits[0].Heading != "Long > Two" {
+		t.Fatalf("%+v %v", hits, err)
+	}
+	os.Remove(filepath.Join(root, "long.md"))
+	write(t, root, "apart.md", "# Apart\n\nnothing\n")
+	if _, err := ix.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	ix.db.QueryRow(`SELECT count(*) FROM docs_fts`).Scan(&n)
+	if n != 1 {
+		t.Errorf("%d keyword rows left, want 1", n)
+	}
+}

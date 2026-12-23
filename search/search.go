@@ -101,27 +101,44 @@ func (ix *Index) keyword(q string, limit int, where string, wargs []any) ([]Hit,
 
 func (ix *Index) queryKeyword(fq string, limit int, where string, wargs []any) ([]Hit, error) {
 	where, wargs = ix.inFolder(" AND ", where, wargs)
+	// A note scores as its best section; its other rows are passed over.
 	rows, err := ix.db.Query(`
-		SELECT d.path, d.hash, d.title, bm25(docs_fts, 3.0, 1.0, 25.0) AS s,
-			snippet(docs_fts, 1, '>>>', '<<<', '…', 16)
-		FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid
-		WHERE docs_fts MATCH ?`+where+` ORDER BY s LIMIT ?`, append(append([]any{fq}, wargs...), limit)...)
+		SELECT docs_fts.rowid, d.path, d.hash, d.title, bm25(docs_fts, 3.0, 1.0, 25.0) AS s
+		FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid>>24
+		WHERE docs_fts MATCH ?`+where+` ORDER BY s, docs_fts.rowid`, append([]any{fq}, wargs...)...)
 	if err != nil {
 		return nil, fmt.Errorf("keyword: %w", err)
 	}
 	defer rows.Close()
 	var hits []Hit
-	for rows.Next() {
+	var sections []int64
+	seen := map[string]bool{}
+	for len(hits) < limit && rows.Next() {
 		var h Hit
 		var hash string
-		if err := rows.Scan(&h.Path, &hash, &h.Title, &h.Score, &h.Snippet); err != nil {
+		var id int64
+		if err := rows.Scan(&id, &h.Path, &hash, &h.Title, &h.Score); err != nil {
 			return nil, err
 		}
+		if seen[h.Path] {
+			continue
+		}
+		seen[h.Path] = true
 		h.DocID = hash[:6]
 		h.Score = -h.Score // FTS5's bm25 is lower for better
-		hits = append(hits, h)
+		hits, sections = append(hits, h), append(sections, id)
 	}
-	return hits, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close() // the index has one connection, and the snippets need it
+	for i, id := range sections {
+		if err := ix.db.QueryRow(`SELECT snippet(docs_fts, 1, '>>>', '<<<', '…', 16) FROM docs_fts
+			WHERE docs_fts MATCH ? AND rowid = ?`, fq, id).Scan(&hits[i].Snippet); err != nil {
+			return nil, fmt.Errorf("snippet: %w", err)
+		}
+	}
+	return hits, nil
 }
 
 // Empty is true when the index holds no note: a new file, or one that a new
@@ -172,16 +189,18 @@ const (
 	ModeHybrid   Mode = "hybrid"
 )
 
-const rrfK = 60
-
-// KeywordWeight is the keyword list's share in the fusion, against 1 for
-// the vector list. LegSize is how many notes each list brings to it. On the
-// 118 tuning questions no other weight or size found more than 2 more notes,
-// so they stay at 1 and 20.
+// KeywordWeight is what the best keyword score adds to a note's cosine in
+// hybrid search; the others add in proportion. More of it helps queries in the
+// note's own words and costs reworded and Spanish ones. LegSize is how many
+// notes each list brings to the merge: at 20 a note just past the cut lost a
+// keyword share its neighbours kept, and 5 of 50 test questions lost their note.
+// Of the merged list, rankSize notes go on to Rank, which reads their files.
 var (
-	KeywordWeight = 1.0
-	LegSize       = 20
+	KeywordWeight = 0.1
+	LegSize       = 100
 )
+
+const rankSize = 40
 
 // Search returns up to limit notes for the query. Semantic and hybrid need a
 // model: with none, hybrid answers from keywords alone and semantic fails.
@@ -201,8 +220,8 @@ func (ix *Index) SearchFiltered(q string, mode Mode, limit int, fs []Filter) ([]
 		hits, err := ix.keyword(q, limit, where, wargs)
 		return ix.withLines(hits), err
 	case ModeSemantic:
-		hits, err := ix.semantic(q, max(limit, LegSize), where, wargs)
-		return ix.withSnippets(cut(ix.adjust(hits), limit), q), err
+		hits, err := ix.semantic(q, where, wargs)
+		return ix.withSnippets(cut(ix.adjust(cut(hits, max(limit, rankSize))), limit), q), err
 	case ModeHybrid:
 		kw, err := ix.keyword(q, LegSize, where, wargs)
 		if err != nil {
@@ -211,16 +230,17 @@ func (ix *Index) SearchFiltered(q string, mode Mode, limit int, fs []Filter) ([]
 		if ix.Cfg == nil {
 			return ix.withLines(cut(kw, limit)), nil
 		}
-		vec, err := ix.semantic(q, LegSize, where, wargs)
+		vec, err := ix.semantic(q, where, wargs)
 		if err != nil {
 			return nil, err
 		}
-		return ix.withLines(ix.withSnippets(cut(ix.adjust(fuse([][]Hit{vec, kw}, []float64{1, KeywordWeight})), limit), q)), nil
+		return ix.withLines(ix.withSnippets(cut(ix.adjust(cut(fuse(vec, kw), max(limit, rankSize))), limit), q)), nil
 	}
 	return nil, fmt.Errorf("unknown mode %q", mode)
 }
 
-func (ix *Index) semantic(q string, limit int, where string, wargs []any) ([]Hit, error) {
+// semantic scores every note that passes the filter, best first.
+func (ix *Index) semantic(q string, where string, wargs []any) ([]Hit, error) {
 	if ix.Cfg == nil {
 		return nil, fmt.Errorf("semantic search needs a model")
 	}
@@ -232,8 +252,7 @@ func (ix *Index) semantic(q string, limit int, where string, wargs []any) ([]Hit
 	if err != nil {
 		return nil, err
 	}
-	hits, err := ix.scan(qv, where, wargs)
-	return cut(hits, limit), err
+	return ix.scan(qv, where, wargs)
 }
 
 // scan scores every note that passes the filter by the cosine of its best chunk
@@ -284,28 +303,42 @@ func (ix *Index) withSnippets(hits []Hit, q string) []Hit {
 	for i := range hits {
 		if hits[i].Snippet == "" {
 			ix.db.QueryRow(`SELECT snippet(docs_fts, 1, '>>>', '<<<', '…', 16) FROM docs_fts
-				JOIN docs d ON d.id = docs_fts.rowid WHERE d.path = ? AND docs_fts MATCH ?`,
+				JOIN docs d ON d.id = docs_fts.rowid>>24 WHERE d.path = ? AND docs_fts MATCH ?
+				ORDER BY bm25(docs_fts, 3.0, 1.0, 25.0) LIMIT 1`,
 				hits[i].Path, fq).Scan(&hits[i].Snippet)
 		}
 	}
 	return hits
 }
 
-// fuse merges ranked lists by weighted reciprocal rank fusion, per note.
-func fuse(lists [][]Hit, weights []float64) []Hit {
-	score := map[string]float64{}
-	keep := map[string]Hit{}
-	for li, l := range lists {
-		for r, h := range l {
-			score[h.Path] += weights[li] / float64(rrfK+r+1)
-			if _, ok := keep[h.Path]; !ok {
-				keep[h.Path] = h
-			}
-		}
+// fuse merges the first LegSize notes of vec, every note by cosine, with the
+// keyword list: a note scores its cosine plus KeywordWeight times its share of
+// the best keyword score. A note with no vector yet counts as the farthest one.
+func fuse(vec, kw []Hit) []Hit {
+	cos := make(map[string]float64, len(vec))
+	far := 0.0
+	for _, h := range vec {
+		cos[h.Path], far = h.Score, h.Score
 	}
-	out := make([]Hit, 0, len(keep))
-	for p, h := range keep {
-		h.Score = score[p]
+	out := append([]Hit(nil), cut(vec, LegSize)...)
+	at := make(map[string]int, len(out))
+	for i, h := range out {
+		at[h.Path] = i
+	}
+	for _, h := range kw {
+		add := 0.0
+		if kw[0].Score > 0 {
+			add = KeywordWeight * h.Score / kw[0].Score
+		}
+		if i, ok := at[h.Path]; ok {
+			out[i].Score += add
+			continue
+		}
+		c, ok := cos[h.Path]
+		if !ok {
+			c = far
+		}
+		h.Score = c + add
 		out = append(out, h)
 	}
 	sortHits(out)

@@ -30,12 +30,19 @@ func TestChunkKeepsEveryChunkUnderTheLimit(t *testing.T) {
 	}
 }
 
-func TestFuseWeighsLists(t *testing.T) {
-	a := []Hit{{Path: "x"}, {Path: "y"}}
-	b := []Hit{{Path: "y"}, {Path: "z"}}
-	got := fuse([][]Hit{a, b}, []float64{1, 0.5})
-	if got[0].Path != "y" || len(got) != 3 {
+func TestFuseAddsAShareOfTheKeywordScoreToTheCosine(t *testing.T) {
+	vec := []Hit{{Path: "x", Score: 0.80}, {Path: "y", Score: 0.75}, {Path: "far", Score: 0.2}}
+	kw := []Hit{{Path: "y", Score: 12}, {Path: "new", Score: 6}} // "new" has no vector yet
+	got := fuse(vec, kw)
+	if len(got) != 4 || got[0].Path != "y" || got[1].Path != "x" || got[2].Path != "new" {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestChunkDoesNotJoinShortSections(t *testing.T) {
+	cs := Chunk(Note{Title: "T", Body: "## A\n\ntea\n\n## B\n\ndisk"}, 64, words)
+	if len(cs) != 2 || cs[0].Heading != "A" || cs[1].Heading != "B" {
+		t.Fatalf("got %+v", cs)
 	}
 }
 

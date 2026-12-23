@@ -29,7 +29,7 @@ func (ix *Index) Candidates(q string, qv []float32, k int) ([]Cand, error) {
 	for _, h := range kw {
 		bm[h.Path] = h.Score
 	}
-	fused := cut(fuse([][]Hit{cut(all, LegSize), kw}, []float64{1, KeywordWeight}), k)
+	fused := cut(fuse(all, kw), k)
 	out := make([]Cand, len(fused))
 	for i, h := range fused {
 		out[i] = Cand{Hit: h, Cos: cos[h.Path], KW: bm[h.Path]}
