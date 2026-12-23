@@ -82,3 +82,23 @@ func FuzzParseAndChunk(f *testing.F) {
 		}
 	})
 }
+
+// A small note with a long title or thousands of headings must not grow into
+// an index many times its size: each section repeats the title and the path.
+func TestChunkBoundsWhatItRepeats(t *testing.T) {
+	for name, n := range map[string]Note{
+		"long title":    {Title: strings.Repeat("é", 10000), Body: strings.Repeat("word ", 4000)},
+		"many headings": {Title: "T", Body: strings.Repeat("# \n", 50000)},
+	} {
+		size, cs := 0, Chunk(n, sectionTokens, roughTokens)
+		for _, c := range cs {
+			size += len(c.Text)
+			if !utf8.ValidString(c.Text) {
+				t.Fatalf("%s: chunk is not UTF-8", name)
+			}
+		}
+		if in := len(n.Title) + len(n.Body); size > 3*in || len(cs) > 3000 {
+			t.Errorf("%s: %d bytes became %d in %d sections", name, in, size, len(cs))
+		}
+	}
+}

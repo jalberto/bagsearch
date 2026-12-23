@@ -79,24 +79,39 @@ func headingPaths(lines []string) []string {
 	return paths
 }
 
-// Chunk splits a note into texts that each fit in max tokens, at headings
+// maxTitleBytes and maxSections bound what a hostile or broken note makes of
+// the index: every section repeats the title. Past maxSections a note is cut by
+// size alone, so no text is lost.
+const (
+	maxTitleBytes = 300
+	maxSections   = 2000
+)
+
+func clipTitle(s string) string {
+	if len(s) <= maxTitleBytes {
+		return s
+	}
+	return strings.ToValidUTF8(s[:maxTitleBytes], "")
+}
+
+// Chunk splits a note into texts that each fit in limit tokens, at headings
 // first, then at blank lines, then at lines, then by force. Short sections are
 // not joined: a vector of several subjects is near none of them. Each chunk
 // starts with the note's title; the first also holds its summary.
-func Chunk(n Note, max int, count func(string) int) []Section {
-	head := n.Title + "\n\n"
+func Chunk(n Note, limit int, count func(string) int) []Section {
+	head := clipTitle(n.Title) + "\n\n"
 	first := head
 	if n.Summary != "" {
 		first += n.Summary + "\n\n"
 	}
-	budget := func(prefix string) int { return max - count(prefix) - 8 } // room for special tokens
+	budget := func(prefix string) int { return limit - count(prefix) - 8 } // room for special tokens
 
 	lines := strings.Split(n.Body, "\n")
 	paths := headingPaths(lines)
 	var sections []span
 	start := 0
 	for i, l := range lines {
-		if heading.MatchString(l) && i > start {
+		if heading.MatchString(l) && i > start && len(sections) < maxSections {
 			sections = append(sections, mk(strings.Join(lines[start:i], "\n"), n.Line+start+1, paths[start]))
 			start = i
 		}
@@ -107,12 +122,9 @@ func Chunk(n Note, max int, count func(string) int) []Section {
 
 	var out []Section
 	prefix := first
-	// Pieces are cut to fit beside the longer first prefix, so no chunk,
-	// first or not, runs over the model's context.
-	room := budget(first)
-	if room < 1 {
-		room = 1
-	}
+	// Pieces are cut to fit beside the longer first prefix. A prefix that leaves
+	// too little room does not cut the note to crumbs: the embedder cuts instead.
+	room := max(budget(first), limit/4, 1)
 	for _, s := range sections {
 		for _, piece := range split(s, room, count) {
 			if t := strings.TrimSpace(piece.text); t != "" {

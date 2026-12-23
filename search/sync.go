@@ -226,9 +226,10 @@ func putDoc(tx *sql.Tx, f file) error {
 		}
 	}
 	ids := strings.TrimSuffix(f.rel, ".md") + " " + f.hash[:6]
+	title := clipTitle(n.Title)
 	for i, s := range Chunk(n, sectionTokens, roughTokens) {
-		body := strings.TrimSpace(strings.TrimPrefix(s.Text, n.Title))
-		if _, err := tx.Exec(`INSERT INTO docs_fts(rowid, title, body, ids) VALUES (?,?,?,?)`, id<<sectionBits|int64(i), n.Title, body, ids); err != nil {
+		body := strings.TrimSpace(strings.TrimPrefix(s.Text, title))
+		if _, err := tx.Exec(`INSERT INTO docs_fts(rowid, title, body, ids) VALUES (?,?,?,?)`, id<<sectionBits|int64(i), title, body, ids); err != nil {
 			return err
 		}
 	}
