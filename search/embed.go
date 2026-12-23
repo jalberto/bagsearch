@@ -136,10 +136,7 @@ func NewEmbedder(cfg Config, dev Device) (*Embedder, error) {
 		dev = CPU // the GPU build runs on the CPU too
 	}
 	mp := llama.ModelDefaultParams()
-	mp.NGpuLayers = 0
-	if dev == GPU {
-		mp.NGpuLayers = 999
-	}
+	place(&mp, dev)
 	model, err := llama.ModelLoadFromFile(cfg.Model, mp)
 	if err != nil || model == 0 {
 		return nil, fmt.Errorf("load model %s: %v", cfg.Model, err)
@@ -183,6 +180,17 @@ func NewEmbedder(cfg Config, dev Device) (*Embedder, error) {
 		e.pool <- w
 	}
 	return e, nil
+}
+
+// place puts the model on dev. With no layers on the GPU llama.cpp still starts
+// every GPU it sees, and fails where one is visible but blocked: Metal, which
+// the macOS build always loads, in a sandbox. No main GPU means no GPU at all.
+func place(mp *llama.ModelParams, dev Device) {
+	if dev == GPU {
+		mp.NGpuLayers = 999
+		return
+	}
+	mp.NGpuLayers, mp.SplitMode, mp.MainGpu = 0, llama.SplitModeNone, -1
 }
 
 // DefaultCPUWorkers and DefaultGPUWorkers are the contexts used when the
