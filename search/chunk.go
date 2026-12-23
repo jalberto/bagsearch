@@ -67,7 +67,7 @@ func headingPaths(lines []string) []string {
 			for len(stack) > 0 && stack[len(stack)-1].level >= level {
 				stack = stack[:len(stack)-1]
 			}
-			stack = append(stack, h{level, strings.TrimSpace(l[level+1:])})
+			stack = append(stack, h{level, clipTitle(strings.TrimSpace(l[level+1:]))})
 			titles := make([]string, len(stack))
 			for k, s := range stack {
 				titles[k] = s.title
@@ -80,7 +80,7 @@ func headingPaths(lines []string) []string {
 }
 
 // maxTitleBytes and maxSections bound what a hostile or broken note makes of
-// the index: every section repeats the title. Past maxSections a note is cut by
+// the index: every section repeats the title and its headings. Past maxSections a note is cut by
 // size alone, so no text is lost.
 const (
 	maxTitleBytes = 300
