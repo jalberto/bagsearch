@@ -94,7 +94,11 @@ func Open(dbPath, root string) (*Index, error) {
 // work calls for: a search is one chunk, a sync all the pending ones.
 func (ix *Index) embedder(work int) (*Embedder, error) {
 	ix.embOnce.Do(func() {
-		ix.emb, ix.embErr = NewEmbedder(*ix.Cfg, ix.Cfg.Choose(work))
+		cfg := *ix.Cfg
+		if work == 1 && cfg.Workers == 0 {
+			cfg.Workers = 1 // one query fills one context; the others only hold memory
+		}
+		ix.emb, ix.embErr = NewEmbedder(cfg, cfg.Choose(work))
 	})
 	return ix.emb, ix.embErr
 }
@@ -113,28 +117,41 @@ func countTokens(e *Embedder, s string) int {
 	return e.CountTokens(s)
 }
 
+// encode stores a vector as a scale and one signed byte per dimension: a
+// quarter of the size of float32, and no question of the test sets lost its note.
 func encode(v []float32) []byte {
-	b := make([]byte, 4*len(v))
+	var top float32
+	for _, x := range v {
+		top = max(top, x, -x)
+	}
+	if top == 0 {
+		top = 1
+	}
+	b := make([]byte, 4+len(v))
+	binary.LittleEndian.PutUint32(b, math.Float32bits(top/127))
 	for i, x := range v {
-		binary.LittleEndian.PutUint32(b[4*i:], math.Float32bits(x))
+		b[4+i] = byte(int8(math.Round(float64(x / top * 127))))
 	}
 	return b
 }
 
+func scale(b []byte) float32 { return math.Float32frombits(binary.LittleEndian.Uint32(b)) }
+
 func decode(b []byte) []float32 {
-	v := make([]float32, len(b)/4)
+	k := scale(b)
+	v := make([]float32, len(b)-4)
 	for i := range v {
-		v[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:]))
+		v[i] = float32(int8(b[4+i])) * k
 	}
 	return v
 }
 
 func dot(b []byte, q []float32) float32 {
 	var s float32
-	for i := range q {
-		s += math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:])) * q[i]
+	for i, x := range q {
+		s += float32(int8(b[4+i])) * x
 	}
-	return s
+	return s * scale(b)
 }
 
 // Stats says how many notes and chunks the index holds, and how many notes wait

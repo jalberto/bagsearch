@@ -276,7 +276,7 @@ func (ix *Index) scan(qv []float32, where string, wargs []any) ([]Hit, error) {
 		if err := rows.Scan(&id, &h.Path, &hash, &h.Title, &b, &h.Heading, &h.From, &h.To); err != nil {
 			return nil, err
 		}
-		if len(b) != 4*len(qv) {
+		if len(b) != 4+len(qv) {
 			continue
 		}
 		s := float64(dot(b, qv))

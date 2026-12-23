@@ -49,3 +49,21 @@ func TestNearAndPairsUseTheBestChunkPair(t *testing.T) {
 		t.Errorf("pairs %v, want %v (b.md and same.md hold one content, so they are no pair)", got, want)
 	}
 }
+
+func TestEncodedVectorKeepsItsCosine(t *testing.T) {
+	v := make([]float32, 384)
+	for i := range v {
+		v[i] = float32(i%7) - 3
+	}
+	normalize(v)
+	b := encode(v)
+	if len(b) != 388 {
+		t.Errorf("%d bytes, want 388", len(b))
+	}
+	if d := dot(b, v); d < 0.999 || d > 1.001 {
+		t.Errorf("cosine with itself %f", d)
+	}
+	if got := best([][]float32{decode(b)}, [][]float32{v}); got < 0.999 {
+		t.Errorf("decoded cosine %f", got)
+	}
+}
