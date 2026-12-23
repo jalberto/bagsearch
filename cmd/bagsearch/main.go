@@ -126,6 +126,13 @@ func main() {
 		fmt.Println()
 	case "search", "list":
 		var hits []search.Hit
+		empty, err := ix.Empty()
+		if err != nil {
+			fail(err)
+		}
+		if empty { // to stderr, exit 0: a folder may hold no notes
+			fmt.Fprintf(os.Stderr, "bagsearch: nothing is indexed for %s: check -root, then run sync\n", abs)
+		}
 		if args[0] == "list" {
 			hits, err = ix.List(fs)
 		} else {

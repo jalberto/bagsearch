@@ -26,8 +26,8 @@ bagsearch -root DIR -filter status=todo list              # every note that matc
 - **Flags go before the command.** In `search -json backup`, `-json` becomes a
   query word.
 - **Empty output does not mean no such note.** A folder that was never synced,
-  or a mistyped `-root`, prints nothing (`[]` or `null` with `-json`) and exits
-  0. Run `sync`, then search again.
+  or a mistyped `-root`, prints no hits (`[]` or `null` with `-json`), says
+  "nothing is indexed" on stderr and exits 0. Run `sync`, then search again.
 - **A hit does not mean the notes answer the question.** Semantic search returns
   the nearest notes even when none is about it, and scores only rank them. If
   the lines you read do not answer, say you found nothing.
