@@ -97,7 +97,7 @@ DRAFT written by an agent from the source on 2026-12-20. No owner has read it. E
 - reached by: P5
 - input: flags, `BAGSEARCH_MODEL`, `BAGSEARCH_DEVICE`, `BAGSEARCH_CACHE`, `BAGSEARCH_LLAMA_DEBUG`, `XDG_CACHE_HOME`.
 - invariants:
-  - I14 `search` and `list` never download and never change the index; only `setup` and `sync` call `setup.Ensure`. Enforced: `cmd/bagsearch/main.go` `main`.
+  - I14 `search` and `list` never download and never change the index, unless the caller passes `-sync` to `search`; only `setup`, `sync` and `-sync search` call `setup.Ensure`. Enforced: `cmd/bagsearch/main.go` `main`.
   - I15 The default index file is named from the SHA-256 of the absolute root, one per root. Enforced: `cmd/bagsearch/main.go` `defaultDB`.
 - sinks: `os.MkdirAll` with 0755 on the cache and index folders.
 

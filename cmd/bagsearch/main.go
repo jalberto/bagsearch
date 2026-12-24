@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,7 @@ commands:
   setup    download the llama.cpp libraries and the embedding model
   sync     index the notes under -root (downloads what is missing first)
   search   find notes: bagsearch search how do we deploy
+           sync first, then search: bagsearch -sync search how do we deploy
   list     every note that passes the -filter flags, by path
   where    print the index file and the model in use
 
@@ -43,6 +45,7 @@ func main() {
 	asJSON := flag.Bool("json", false, "print hits as JSON")
 	device := flag.String("device", envOr("BAGSEARCH_DEVICE", "auto"), "auto, cpu or gpu; auto uses the GPU for large syncs only")
 	workers := flag.Int("workers", 0, "contexts embedding at once; 0 picks by device")
+	syncFirst := flag.Bool("sync", false, "search: run a sync first; its messages go to stderr")
 	noGPU := flag.Bool("no-gpu", false, "setup: do not download the Vulkan libraries")
 	flag.IntVar(&search.GPUWorkThreshold, "gpu-threshold", search.GPUWorkThreshold, "chunks from which auto uses the GPU")
 	var filters multi
@@ -58,6 +61,10 @@ func main() {
 	case search.Auto, search.CPU, search.GPU:
 	default:
 		fail(fmt.Errorf("-device must be auto, cpu or gpu, not %q", *device))
+	}
+	if *syncFirst && (args[0] != "search" || len(args) < 2) {
+		fmt.Fprintln(os.Stderr, "bagsearch: -sync goes with search and its words: bagsearch -sync search how do we deploy")
+		os.Exit(2)
 	}
 	keywordsOnly := *model == "none"
 	if args[0] == "setup" {
@@ -83,7 +90,7 @@ func main() {
 		fmt.Printf("index %s\nmodel %s\ncache %s\n", *db, path, setup.Dir())
 		return
 	}
-	if args[0] == "sync" && !keywordsOnly {
+	if (args[0] == "sync" || *syncFirst) && !keywordsOnly {
 		if err := setup.Ensure(context.Background(), setup.Options{Model: *model}); err != nil {
 			fmt.Fprintln(os.Stderr, "bagsearch: semantic search is off for this sync:", err)
 		}
@@ -108,23 +115,15 @@ func main() {
 	}
 	switch args[0] {
 	case "sync":
-		t := time.Now()
-		st, err := ix.Sync()
-		if err != nil {
+		if err := runSync(ix, os.Stdout); err != nil {
 			fail(err)
 		}
-		fmt.Printf("%d files, %d changed, %d removed, %d chunks embedded in %.1fs", st.Files, st.Changed, st.Removed, st.Chunks, time.Since(t).Seconds())
-		if st.Skipped > 0 {
-			fmt.Printf(", %d skipped (not text, too large or not a plain file)", st.Skipped)
-		}
-		if st.Device != "" {
-			fmt.Printf(" on the %s", st.Device)
-		}
-		if ix.Cfg == nil {
-			fmt.Print(" (keywords only: no model)")
-		}
-		fmt.Println()
 	case "search", "list":
+		if *syncFirst {
+			if err := runSync(ix, os.Stderr); err != nil { // no search: old hits would look fresh
+				fail(fmt.Errorf("sync before the search: %w", err))
+			}
+		}
 		var hits []search.Hit
 		empty, err := ix.Empty()
 		if err != nil {
@@ -153,6 +152,26 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
+}
+
+func runSync(ix *search.Index, out io.Writer) error {
+	t := time.Now()
+	st, err := ix.Sync()
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "%d files, %d changed, %d removed, %d chunks embedded in %.1fs", st.Files, st.Changed, st.Removed, st.Chunks, time.Since(t).Seconds())
+	if st.Skipped > 0 {
+		fmt.Fprintf(out, ", %d skipped (not text, too large or not a plain file)", st.Skipped)
+	}
+	if st.Device != "" {
+		fmt.Fprintf(out, " on the %s", st.Device)
+	}
+	if ix.Cfg == nil {
+		fmt.Fprint(out, " (keywords only: no model)")
+	}
+	fmt.Fprintln(out)
+	return nil
 }
 
 func show(hits []search.Hit, asJSON bool) {

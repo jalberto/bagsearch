@@ -19,17 +19,26 @@ go install github.com/jalberto/bagsearch/cmd/bagsearch@latest
 
 bagsearch -root ~/notes sync          # first run downloads the model and libraries (about 135 MB)
 bagsearch -root ~/notes search how do we deploy
+bagsearch -root ~/notes -sync search how do we deploy   # sync first, then search
 bagsearch -root ~/notes -filter status=todo -filter type=task list
 bagsearch -root ~/notes -json search -mode semantic "¿cómo se despliega?"
 ```
 
 `sync` indexes what changed since the last run, so run it again after you edit
-notes. `search` never downloads anything and never changes the index.
+notes. `search` never downloads anything and never changes the index, unless you
+put `-sync` before it.
+
+`-sync search` does what `sync` and then `search` do, downloads included. The
+sync's messages go to stderr, so stdout holds only the hits. If the sync fails,
+there is no search and the exit code is 1. If another sync is writing, it waits
+up to two minutes for its turn, then fails. With nothing changed it
+still reads and hashes every note and the model file: about 0.1 s for 483 notes
+(measured).
 
 Commands: `setup` (download only), `sync`, `search`, `list` (every note that
 passes the filters), `where` (index, model and cache paths). Flags: `-root`,
 `-db`, `-model`, `-mode keyword|semantic|hybrid`, `-limit`, `-filter`, `-json`,
-`-device auto|cpu|gpu`, `-workers`. Run `bagsearch -h` for all.
+`-sync` (`search` only), `-device auto|cpu|gpu`, `-workers`. Run `bagsearch -h` for all.
 
 Files live in `$BAGSEARCH_CACHE`, else `$XDG_CACHE_HOME/bagsearch`, else
 `~/.cache/bagsearch`:
