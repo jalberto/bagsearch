@@ -64,15 +64,16 @@ DRAFT written by an agent from the source on 2026-12-20. No owner has read it. E
 - note: a model given by path is not hash-checked; only the named default model is.
 
 ### S3 Notes tree walk and read
-- paths: `search/sync.go`, `search/note.go`, `search/chunk.go`, `search/sentences.go`
+- paths: `search/sync.go`, `search/walk.go`, `search/gitignore.go`, `search/note.go`, `search/chunk.go`, `search/sentences.go`
 - reached by: P1
-- input: file names and bytes under `-root`; the tree while the sync runs.
+- input: file names and bytes under `-root`; `.gitignore` patterns there and above it in the same repository; the tree while the sync runs.
 - invariants:
-  - I7 Only regular files whose name ends in `.md` are indexed; symlinks, devices and `._*` files are skipped; directories that start with a dot are skipped. Enforced: `search/sync.go` `syncText` (`d.Type().IsRegular()`, `filepath.SkipDir`).
+  - I7 Only regular files whose name ends in `.md` are indexed; symlinks, devices and `._*` files are skipped; directories that start with a dot are skipped; files and directories that a `.gitignore` file ignores are skipped, also when git tracks them. The `.gitignore` files that count are those under `-root` and, when `-root` is in a git repository, those above it up to the top of that repository, unless they ignore `-root` itself. Enforced: `search/walk.go` `notePaths` (`d.Type().IsRegular()`, `filepath.SkipDir`), `search/gitignore.go` `ignored`.
   - I8 A file that is not valid UTF-8 or holds a NUL byte is not indexed, because the tokenizer takes a C string. Enforced: `search/sync.go` `isText`.
   - I9 All writes to SQLite go through one writer; a note's vectors are written in one transaction. Enforced: `search/sync.go` `syncText`, `writeVectors`; `search/store.go` `Open` (`SetMaxOpenConns(1)`).
 - sinks: `os.ReadFile(filepath.Join(ix.Root, rel))` (twice: in `syncText` and in `embedPending`); the tokenizer and the chunker on note text.
 - note: the walk records a path as regular, and the file is opened later by name; a swap to a symlink in between is not checked.
+- note: a `.gitignore` above `-root` is read for its patterns only, never indexed. One that is a symlink or over 64 KiB is skipped, so what it ignores is indexed. Patterns run as Go regular expressions, in linear time.
 
 ### S4 Query and filter handling
 - paths: `search/search.go`, `search/fields.go`, `search/candidates.go`, `search/rank.go`, `search/vectors.go`
