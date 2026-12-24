@@ -49,7 +49,7 @@ DRAFT written by an agent from the source on 2026-12-20. No owner has read it. E
   - I1 A downloaded file or archive is used only when its SHA-256 equals the pinned value; otherwise nothing is moved into place. Enforced: `setup/setup.go` `downloadFile`, `downloadLibs`.
   - I2 Archive extraction writes only regular files and links whose names match `^lib.*\.(so|dylib)(\.|$)`, flat in the target folder, under the base name of the entry. A link target must be a bare file name that does not start with a dot. Enforced: `setup/setup.go` `extractLibs`, `libName`.
   - I3 Libraries are extracted into a new temporary folder and renamed to `lib/` or `lib-vulkan/` only after extraction succeeds. Enforced: `setup/setup.go` `downloadLibs`.
-  - I4 One process downloads at a time. Enforced: `setup/lock_unix.go` `lockFile`.
+  - I4 One process downloads at a time. Enforced: `internal/lock/lock_unix.go` `File`.
 - sinks: `os.Rename` into the cache; `os.Symlink`; `os.OpenFile` with mode 0755; the later `llama.Load` of those files.
 - note: `Ensure`/`Config` test only that `lib/` and the model file exist, not their hash, on later runs. The pinned hash protects the download, not the files at rest.
 
@@ -110,5 +110,5 @@ DRAFT written by an agent from the source on 2026-12-20. No owner has read it. E
 - sinks: Python loading of model files, `curl` of word lists with no checksum.
 
 ## Global invariants
-- G1 No path outside the cache folder, the index file and the notes root is written by the command. Enforced: `setup/setup.go` `Dir`, `downloadFile`, `downloadLibs`; `search/store.go` `Open`.
+- G1 No path outside the cache folder, the index file with the files SQLite and the sync lock put beside it, and the notes root is written by the command. Enforced: `setup/setup.go` `Dir`, `downloadFile`, `downloadLibs`; `search/store.go` `Open`.
 - G2 Note text is returned as data in `Hit` fields; the code adds no instruction text to it. Enforced: `search/search.go` `Hit`, `cmd/bagsearch/main.go` `show`.

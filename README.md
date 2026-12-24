@@ -30,8 +30,9 @@ put `-sync` before it.
 
 `-sync search` does what `sync` and then `search` do, downloads included. The
 sync's messages go to stderr, so stdout holds only the hits. If the sync fails,
-there is no search and the exit code is 1. If another sync is writing, it waits
-up to two minutes for its turn, then fails. With nothing changed it
+there is no search and the exit code is 1. If another sync is embedding
+notes, it waits for that sync to finish, so no note is embedded twice. It fails
+when the index stays locked for writing for two minutes. With nothing changed it
 still reads and hashes every note and the model file: about 0.1 s for 483 notes
 (measured).
 
@@ -95,7 +96,8 @@ hits, err := ix.Search("how do we deploy", search.ModeHybrid, 10)
 Things to know when you embed it:
 
 - **One writer per index file.** `Sync` takes a write lock (SQLite WAL), so a
-  second `Sync` on the same file waits. Searches run while a sync runs.
+  second `Sync` on the same file waits. A lock file beside the index keeps two
+  syncs from embedding the same notes (not on Windows). Searches run while a sync runs.
 - **Where files live is yours to choose.** `setup.Dir()` is only the default.
   Build `search.Config{Model, CPULib, GPULib, Device, Workers}` yourself to
   point at a model and libraries you ship.

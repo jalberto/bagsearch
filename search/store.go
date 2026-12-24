@@ -31,6 +31,7 @@ type Index struct {
 	db   *sql.DB
 	Root string
 	Cfg  *Config // nil: keyword search only
+	lock string  // held while a sync embeds, so two syncs do not embed the same notes
 
 	// FieldTypes says which frontmatter keys are numbers, by key: "number".
 	// A key not named compares as text. The caller reads it from the bag's schemas.
@@ -87,7 +88,7 @@ func Open(dbPath, root string) (*Index, error) {
 			return nil, fmt.Errorf("schema: %w", err)
 		}
 	}
-	return &Index{db: db, Root: root}, nil
+	return &Index{db: db, Root: root, lock: dbPath + ".lock"}, nil
 }
 
 // embedder loads the model the first time it is needed, on the device the

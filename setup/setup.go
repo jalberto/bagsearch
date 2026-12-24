@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jalberto/bagsearch/internal/lock"
 	"github.com/jalberto/bagsearch/search"
 )
 
@@ -135,6 +136,8 @@ type Options struct {
 	Model string // a name from Models, or a path (nothing to fetch); empty: DefaultModel
 	NoGPU bool   // skip the Vulkan libraries even when a GPU is found
 }
+
+var lockFile = lock.File
 
 // Ensure downloads what is missing: the CPU libraries, the Vulkan ones when a
 // GPU is found, and the named model. It returns at once when all are there.
