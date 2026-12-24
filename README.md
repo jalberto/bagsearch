@@ -41,10 +41,25 @@ folder is not a git repository. Inside a repository, the `.gitignore` files abov
 `-root` count too, unless they ignore `-root` itself. `.git/info/exclude` and your
 global ignore file are not read.
 
+Repeat `-root` to `sync` or `search` several folders in one run:
+
+```sh
+bagsearch -root ~/code/api -root ~/code/web -tracked -exclude test/ -sync search how do we deploy
+```
+
+The hits come in one ranking, with full paths. The question is embedded once, so
+26 repositories (about 700 notes) take 1.1 s with `-sync` when nothing changed
+(measured). A folder that fails is named on stderr and the others still answer.
+`-db`, `-filter`, `list` and `where` take one folder only.
+
+`-exclude` leaves out the notes that a `.gitignore` pattern matches, and `-tracked`
+the notes that git does not track. Both act on a sync: a sync without them puts
+those notes back.
+
 Commands: `setup` (download only), `sync`, `search`, `list` (every note that
 passes the filters), `where` (index, model and cache paths). Flags: `-root`,
 `-db`, `-model`, `-mode keyword|semantic|hybrid`, `-limit`, `-filter`, `-json`,
-`-sync` (`search` only), `-device auto|cpu|gpu`, `-workers`. Run `bagsearch -h` for all.
+`-sync` (`search` only), `-exclude`, `-tracked`, `-device auto|cpu|gpu`, `-workers`. Run `bagsearch -h` for all.
 
 Files live in `$BAGSEARCH_CACHE`, else `$XDG_CACHE_HOME/bagsearch`, else
 `~/.cache/bagsearch`:
