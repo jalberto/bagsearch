@@ -21,7 +21,7 @@ bagsearch -root ~/notes sync          # first run downloads the model and librar
 bagsearch -root ~/notes search how do we deploy
 bagsearch -root ~/notes -sync search how do we deploy   # sync first, then search
 bagsearch -root ~/notes -filter status=todo -filter type=task list
-bagsearch -root ~/notes -json search -mode semantic "¿cómo se despliega?"
+bagsearch -root ~/notes -json -mode semantic search "¿cómo se despliega?"
 ```
 
 `sync` indexes what changed since the last run, so run it again after you edit
