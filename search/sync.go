@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"unicode/utf8"
+
+	"github.com/jalberto/bagsearch/internal/lock"
 )
 
 // SyncStats says what a sync changed.
@@ -245,24 +247,41 @@ const bytesPerChunk = 1500
 // commitEvery is how many notes the writer puts in one transaction.
 const commitEvery = 64
 
-func (ix *Index) embedPending(st *SyncStats) (int, error) {
+type doc struct {
+	id   int64
+	path string
+}
+
+func (ix *Index) pending() ([]doc, error) {
 	rows, err := ix.db.Query(`SELECT id, path FROM docs WHERE embedded=0`)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	type doc struct {
-		id   int64
-		path string
-	}
+	defer rows.Close()
 	var todo []doc
 	for rows.Next() {
 		var d doc
-		rows.Scan(&d.id, &d.path)
+		if err := rows.Scan(&d.id, &d.path); err != nil {
+			return nil, err
+		}
 		todo = append(todo, d)
 	}
-	rows.Close()
-	if len(todo) == 0 {
-		return 0, nil
+	return todo, rows.Err()
+}
+
+func (ix *Index) embedPending(st *SyncStats) (int, error) {
+	todo, err := ix.pending()
+	if err != nil || len(todo) == 0 {
+		return 0, err
+	}
+	unlock, err := lock.File(ix.lock)
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
+	todo, err = ix.pending() // another sync may have embedded them meanwhile
+	if err != nil || len(todo) == 0 {
+		return 0, err
 	}
 	root, err := os.OpenRoot(ix.Root)
 	if err != nil {

@@ -19,12 +19,22 @@ go install github.com/jalberto/bagsearch/cmd/bagsearch@latest
 
 bagsearch -root ~/notes sync          # first run downloads the model and libraries (about 135 MB)
 bagsearch -root ~/notes search how do we deploy
+bagsearch -root ~/notes -sync search how do we deploy   # sync first, then search
 bagsearch -root ~/notes -filter status=todo -filter type=task list
-bagsearch -root ~/notes -json search -mode semantic "¿cómo se despliega?"
+bagsearch -root ~/notes -json -mode semantic search "¿cómo se despliega?"
 ```
 
 `sync` indexes what changed since the last run, so run it again after you edit
-notes. `search` never downloads anything and never changes the index.
+notes. `search` never downloads anything and never changes the index, unless you
+put `-sync` before it.
+
+`-sync search` does what `sync` and then `search` do, downloads included. The
+sync's messages go to stderr, so stdout holds only the hits. If the sync fails,
+there is no search and the exit code is 1. If another sync is embedding
+notes, it waits for that sync to finish, so no note is embedded twice. It fails
+when the index stays locked for writing for two minutes. With nothing changed it
+still reads and hashes every note and the model file: about 0.1 s for 483 notes
+(measured).
 
 Notes that a `.gitignore` ignores are left out, also when git tracks them or the
 folder is not a git repository. Inside a repository, the `.gitignore` files above
@@ -34,7 +44,7 @@ global ignore file are not read.
 Commands: `setup` (download only), `sync`, `search`, `list` (every note that
 passes the filters), `where` (index, model and cache paths). Flags: `-root`,
 `-db`, `-model`, `-mode keyword|semantic|hybrid`, `-limit`, `-filter`, `-json`,
-`-device auto|cpu|gpu`, `-workers`. Run `bagsearch -h` for all.
+`-sync` (`search` only), `-device auto|cpu|gpu`, `-workers`. Run `bagsearch -h` for all.
 
 Files live in `$BAGSEARCH_CACHE`, else `$XDG_CACHE_HOME/bagsearch`, else
 `~/.cache/bagsearch`:
@@ -91,7 +101,8 @@ hits, err := ix.Search("how do we deploy", search.ModeHybrid, 10)
 Things to know when you embed it:
 
 - **One writer per index file.** `Sync` takes a write lock (SQLite WAL), so a
-  second `Sync` on the same file waits. Searches run while a sync runs.
+  second `Sync` on the same file waits. A lock file beside the index keeps two
+  syncs from embedding the same notes (not on Windows). Searches run while a sync runs.
 - **Where files live is yours to choose.** `setup.Dir()` is only the default.
   Build `search.Config{Model, CPULib, GPULib, Device, Workers}` yourself to
   point at a model and libraries you ship.

@@ -15,7 +15,8 @@ bagsearch -root DIR -filter status=todo list              # every note that matc
 ```
 
 1. Run `sync` before the first search, and again when notes have changed.
-   `search` and `list` never refresh the index.
+   `search` and `list` never refresh the index; `bagsearch -sync search WORDS`
+   does both in one command.
 2. Search. Each hit has `path` (relative to `-root`), `title`, `from` and `to`
    (line numbers), and may have `heading` and `snippet` (`>>>word<<<` marks a
    match). `list` prints a `0.000` score: it ranks nothing.
