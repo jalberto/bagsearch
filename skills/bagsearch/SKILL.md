@@ -51,6 +51,8 @@ dates such as 2026-12-19, wrong for numbers (`10` sorts before `9`).
 | --- | --- |
 | `-mode keyword\|semantic\|hybrid` | default `hybrid` |
 | `-limit N` | default 10 |
+| `-root A -root B` | sync or search several folders, one ranking, full paths |
+| `-exclude PATTERN`, `-tracked` | sync: leave out what a `.gitignore` pattern matches, or what git does not track |
 | `-model none` | keywords only, nothing to download |
 | `-model granite-en-es` | 32 MB, English and Spanish |
 | `-model granite-multilingual` | 115 MB, any language; the default |

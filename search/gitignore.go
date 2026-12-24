@@ -105,7 +105,10 @@ func (ig *ignorer) enter(dir string) error {
 // ignored says if the last pattern that matches p ignores it. The walk does not
 // go into an ignored folder, so, as in git, nothing below one comes back.
 func (ig *ignorer) ignored(p string, isDir bool) bool {
-	files := ig.files[path.Dir(p)]
+	return ignoredBy(ig.files[path.Dir(p)], p, isDir)
+}
+
+func ignoredBy(files []ignoreFile, p string, isDir bool) bool {
 	for i := len(files) - 1; i >= 0; i-- {
 		rel := strings.TrimPrefix(p, files[i].base)
 		for j := len(files[i].rules) - 1; j >= 0; j-- {

@@ -43,6 +43,9 @@ type Index struct {
 	// folder of Root, such as "projects/x". It is applied before any limit.
 	Folder string
 
+	Exclude []string // .gitignore patterns, from Root, of notes that Sync leaves out
+	Tracked bool     // Sync takes only the notes that git tracks, and fails outside a repo
+
 	embOnce sync.Once
 	emb     *Embedder
 	embErr  error

@@ -37,9 +37,12 @@ func (m *multi) String() string     { return strings.Join(*m, ",") }
 func (m *multi) Set(s string) error { *m = append(*m, s); return nil }
 
 func main() {
-	root := flag.String("root", ".", "folder of notes")
+	var roots, exclude multi
+	flag.Var(&roots, "root", "folder of notes; repeat to sync or search several, with one ranking and full paths (default \".\")")
+	flag.Var(&exclude, "exclude", "sync: a .gitignore pattern of notes to leave out, such as test/; repeat to add, and give the same ones each time")
 	db := flag.String("db", "", "index file; default: one per root under the cache folder")
 	model := flag.String("model", envOr("BAGSEARCH_MODEL", setup.DefaultModel), `model: a name ("granite-multilingual"), the path of a GGUF file, or "none" for keyword search only`)
+	tracked := flag.Bool("tracked", false, "sync: only the notes that git tracks")
 	limit := flag.Int("limit", 10, "notes to return")
 	mode := flag.String("mode", "hybrid", "keyword, semantic or hybrid")
 	asJSON := flag.Bool("json", false, "print hits as JSON")
@@ -78,7 +81,20 @@ func main() {
 		fmt.Println("ready:", path)
 		return
 	}
-	abs, err := filepath.Abs(*root)
+	if len(roots) > 1 {
+		if (args[0] != "sync" && args[0] != "search") || *db != "" || len(filters) > 0 {
+			fmt.Fprintln(os.Stderr, "bagsearch: several -root folders go with sync or search, without -db or -filter")
+			os.Exit(2)
+		}
+		if err := several(roots, args, options{*model, *workers, search.Device(*device), search.Mode(*mode), *limit, *syncFirst, *asJSON, exclude, *tracked}); err != nil {
+			fail(err)
+		}
+		return
+	}
+	if len(roots) == 0 {
+		roots = multi{"."}
+	}
+	abs, err := filepath.Abs(roots[0])
 	if err != nil {
 		fail(err)
 	}
@@ -91,9 +107,7 @@ func main() {
 		return
 	}
 	if (args[0] == "sync" || *syncFirst) && !keywordsOnly {
-		if err := setup.Ensure(context.Background(), setup.Options{Model: *model}); err != nil {
-			fmt.Fprintln(os.Stderr, "bagsearch: semantic search is off for this sync:", err)
-		}
+		ensure(*model)
 	}
 	if err := os.MkdirAll(filepath.Dir(*db), 0o755); err != nil {
 		fail(err)
@@ -103,6 +117,7 @@ func main() {
 		fail(err)
 	}
 	defer ix.Close()
+	ix.Exclude, ix.Tracked = exclude, *tracked
 	if !keywordsOnly {
 		if cfg := setup.Config(*model, *workers); cfg != nil {
 			cfg.Device = search.Device(*device)
@@ -151,6 +166,13 @@ func main() {
 	default:
 		flag.Usage()
 		os.Exit(2)
+	}
+}
+
+// ensure downloads what a sync lacks; without it the sync indexes keywords only.
+func ensure(model string) {
+	if err := setup.Ensure(context.Background(), setup.Options{Model: model}); err != nil {
+		fmt.Fprintln(os.Stderr, "bagsearch: semantic search is off for this sync:", err)
 	}
 }
 
