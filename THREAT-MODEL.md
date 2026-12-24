@@ -64,11 +64,11 @@ DRAFT written by an agent from the source on 2026-12-20. No owner has read it. E
 - note: a model given by path is not hash-checked; only the named default model is.
 
 ### S3 Notes tree walk and read
-- paths: `search/sync.go`, `search/note.go`, `search/chunk.go`, `search/sentences.go`
+- paths: `search/sync.go`, `search/walk.go`, `search/note.go`, `search/chunk.go`, `search/sentences.go`
 - reached by: P1
 - input: file names and bytes under `-root`; the tree while the sync runs.
 - invariants:
-  - I7 Only regular files whose name ends in `.md` are indexed; symlinks, devices and `._*` files are skipped; directories that start with a dot are skipped. Enforced: `search/sync.go` `syncText` (`d.Type().IsRegular()`, `filepath.SkipDir`).
+  - I7 Only regular files whose name ends in `.md` are indexed; symlinks, devices and `._*` files are skipped; directories that start with a dot are skipped. Enforced: `search/walk.go` `notePaths` (`d.Type().IsRegular()`, `filepath.SkipDir`).
   - I8 A file that is not valid UTF-8 or holds a NUL byte is not indexed, because the tokenizer takes a C string. Enforced: `search/sync.go` `isText`.
   - I9 All writes to SQLite go through one writer; a note's vectors are written in one transaction. Enforced: `search/sync.go` `syncText`, `writeVectors`; `search/store.go` `Open` (`SetMaxOpenConns(1)`).
 - sinks: `os.ReadFile(filepath.Join(ix.Root, rel))` (twice: in `syncText` and in `embedPending`); the tokenizer and the chunker on note text.
