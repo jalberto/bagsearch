@@ -26,6 +26,11 @@ bagsearch -root ~/notes -json search -mode semantic "¿cómo se despliega?"
 `sync` indexes what changed since the last run, so run it again after you edit
 notes. `search` never downloads anything and never changes the index.
 
+Notes that a `.gitignore` ignores are left out, also when git tracks them or the
+folder is not a git repository. Inside a repository, the `.gitignore` files above
+`-root` count too, unless they ignore `-root` itself. `.git/info/exclude` and your
+global ignore file are not read.
+
 Commands: `setup` (download only), `sync`, `search`, `list` (every note that
 passes the filters), `where` (index, model and cache paths). Flags: `-root`,
 `-db`, `-model`, `-mode keyword|semantic|hybrid`, `-limit`, `-filter`, `-json`,
